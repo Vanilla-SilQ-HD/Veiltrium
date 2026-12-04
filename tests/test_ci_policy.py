@@ -23,9 +23,10 @@ class Routing(unittest.TestCase):
         paths = [".github/workflows/e2e.yml", ".github/workflows/fast.yml", ".github/workflows/integration.yml"]
         self.assertEqual(plan(paths)['profile'], "integration")
 
-    def test_installer_probe_and_release_packaging_require_full(self):
+    def test_installer_and_full_only_files_require_full(self):
         for path in ("veiltrium.sh", "tools/keenetic-vpn-probe.sh", ".github/workflows/panel-release.yml",
-                     ".github/workflows/installer-release.yml"):
+                     ".github/workflows/installer-release.yml", "tests/reselect-ci.sh", "tests/probe-ci.sh",
+                     "tests/longconn.sh", "tests/sites-setup.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan(["README.md", path])['profile'], "full")
 

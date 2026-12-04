@@ -189,6 +189,13 @@ check "$(ls -A "${T}/w2")" "" "import: the temporary files are removed"
 check "$(cat "${T}/out.txt")" "11111111-2222-4333-8444-555555555551 ${a48} www.sony.com 443 u1234abcd www.nvidia.com anna bob_2 https://www.sony.com/page?x=1&y=2" "the imported state loads with the installer's loaders"
 ( setpaths "${T}/dst"; load_clients; echo "${CL_LIMIT[0]}|${CL_STATE[0]}|${CL_LIMIT[1]}|${CL_EXPIRES[1]}|${CL_RESET[1]}|${CL_STATE[1]}|${CL_REASON[1]}" ) > "${T}/out.txt" 2>&1
 check "$(cat "${T}/out.txt")" "|active|50000000000|2027-01-31|monthly|disabled|quota" "round trip: limits, expiry, reset and the disabled state survive the move"
+check "${EXPORT_ITER}" 600000 "the first export/import round trip uses the production PBKDF2 cost"
+# Only the remaining fixtures use a cheaper KDF; the production default above is untouched.
+mv "${T}/node.vt" "${T}/node-production.vt"
+EXPORT_ITER=1000
+setpaths "${T}/src"
+try export_node "${T}/node.vt"
+check "${RC}" 0 "test archives after the production round trip use a cheaper PBKDF2 cost"
 
 # explicit settings win over the old node's ports and switches
 imp_given() {
@@ -245,7 +252,7 @@ repack() {   # $1 = tree dir, $2 = output; $3.. = extra tar arguments (after the
     # shellcheck disable=SC2046
     ( cd "${tree}" && tar --format=ustar --owner=0 --group=0 -cf "${T}/h.tar" MANIFEST $(printf '%s\n' "${files}") "$@" ) 2>/dev/null
     rm -f "${out}"
-    openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -md sha256 -pass fd:3 -in "${T}/h.tar" -out "${out}" 3< <(printf '%s\n' "${PASS}")
+    openssl enc -aes-256-cbc -pbkdf2 -iter "${EXPORT_ITER}" -salt -md sha256 -pass fd:3 -in "${T}/h.tar" -out "${out}" 3< <(printf '%s\n' "${PASS}")
 }
 attack() {   # name, expected message part; tree already prepared in ${T}/evil; $3.. extra tar args
     local name="$1" want="$2"
@@ -325,13 +332,13 @@ attack "meta and files disagreeing" "disagree about Reality"
 fresh_evil; repack "${T}/evil" "${T}/m.vt"
 echo "x" >> "${T}/evil/clients/anna.env"      # the content changes, the manifest stays (it is re-made by repack, so rebuild by hand)
 ( cd "${T}/evil" && tar --format=ustar --owner=0 --group=0 -cf "${T}/h.tar" MANIFEST $(find . -type f ! -name MANIFEST | sed 's,^\./,,' | sort) )
-rm -f "${T}/m.vt"; openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -md sha256 -pass fd:3 -in "${T}/h.tar" -out "${T}/m.vt" 3< <(printf '%s\n' "${PASS}")
+rm -f "${T}/m.vt"; openssl enc -aes-256-cbc -pbkdf2 -iter "${EXPORT_ITER}" -salt -md sha256 -pass fd:3 -in "${T}/h.tar" -out "${T}/m.vt" 3< <(printf '%s\n' "${PASS}")
 try imp_run "${T}/dstm" "${T}/m.vt"
 check "$([[ ${RC} -ne 0 && "${OUT}" == *"manifest"* || "${OUT}" == *"checksum mismatch"* || "${OUT}" == *"bad clients"* ]] && echo refused)" refused "a file changed after the manifest was made: refused"
 fresh_evil; repack "${T}/evil" "${T}/m.vt"
 sed -i '$d' "${T}/evil/MANIFEST"
 ( cd "${T}/evil" && tar --format=ustar --owner=0 --group=0 -cf "${T}/h.tar" MANIFEST $(find . -type f ! -name MANIFEST | sed 's,^\./,,' | sort) )
-rm -f "${T}/m.vt"; openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -md sha256 -pass fd:3 -in "${T}/h.tar" -out "${T}/m.vt" 3< <(printf '%s\n' "${PASS}")
+rm -f "${T}/m.vt"; openssl enc -aes-256-cbc -pbkdf2 -iter "${EXPORT_ITER}" -salt -md sha256 -pass fd:3 -in "${T}/h.tar" -out "${T}/m.vt" 3< <(printf '%s\n' "${PASS}")
 try imp_run "${T}/dstm" "${T}/m.vt"
 check "$([[ ${RC} -ne 0 && "${OUT}" == *"manifest does not match"* ]] && echo refused)" refused "a file missing from the manifest: refused"
 check "$([[ -e "${T}/pwned" ]] && echo EXECUTED || echo never)" never "nothing from a hostile file was ever executed"
