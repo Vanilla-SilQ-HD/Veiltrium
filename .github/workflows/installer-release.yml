@@ -34,31 +34,18 @@ jobs:
       profile: full
       release_panel: true
 
+  fast:
+    needs: preflight
+    uses: ./.github/workflows/fast.yml
+
   publish:
-    needs: test
+    needs: [test, fast]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: panel/go.mod
-          cache: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      - name: Tools
-        run: |
-          sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
-            -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
-          printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo rm -rf /var/lib/apt/lists/*
-          sudo apt-get -q update >/dev/null
-          sudo apt-get -q install -y busybox jq shellcheck >/dev/null
-      - name: FAST checks
-        run: bash tests/fast.sh
       - name: Sign and verify the installer
         env:
           VT_RELEASE_PRIVATE_KEY: ${{ secrets.VT_RELEASE_PRIVATE_KEY }}

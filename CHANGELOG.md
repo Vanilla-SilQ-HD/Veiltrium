@@ -11,6 +11,15 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## [2026-12-04] - 2026-12-04
+
+Web panel: 0.1.10
+
+### Tests
+- Installer releases run FAST in parallel with FULL and publish only after both pass, without repeating the FAST environment setup in the publish job.
+- Changes to full-only system tests now require FULL, so pull request routing cannot skip those tests.
+- Migration tests keep one production-cost PBKDF2 export/import round trip and use a cheaper test-only iteration count for the remaining archive fixtures.
+
 ## [2026-11-26] - 2026-11-26
 
 Web panel: 0.1.10

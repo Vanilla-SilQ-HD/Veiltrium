@@ -35,7 +35,7 @@ Until these steps are complete, `veiltrium --update` refuses to run a new script
 1. Merge the intended changes with green FAST and the required integration checks. Update `SCRIPT_VERSION`, both changelogs and any pinned panel version/SHA-256 values.
 2. Ensure `PANEL_VERSION` refers to an already published `panel-v*` release whose non-test source matches `main`.
 3. Create an installer tag `vYYYY.MM.DD` or `vYYYY.MM.DD.N` and push it.
-4. `installer-release.yml` verifies the key pair and the public key embedded in the script, runs FULL on Ubuntu 24.04 and 26.04 with the published panel, runs FAST again, then publishes:
+4. `installer-release.yml` verifies the key pair and the public key embedded in the script, runs FULL on Ubuntu 24.04 and 26.04 with the published panel and FAST in parallel, then publishes only after both pass:
    - `veiltrium.sh`;
    - `veiltrium.sh.sig`, the detached OpenSSL signature;
    - `SHA256SUMS`.

@@ -10,6 +10,7 @@ import subprocess
 CRITICAL = {
     "veiltrium.sh", "tools/keenetic-vpn-probe.sh",
     ".github/workflows/panel-release.yml", ".github/workflows/installer-release.yml",
+    "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh",
 }
 CI_WORKFLOWS = {
     ".github/workflows/fast.yml", ".github/workflows/e2e.yml",
@@ -27,9 +28,7 @@ def risk(path):
     if path.startswith("tests/browser/") or path.startswith("panel/web/"):
         return "fast"
     if path.startswith("panel/") or path in {
-        "tests/clients-ci.sh", "tests/panel-ci.sh", "tests/features-ci.sh",
-        "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh",
-        "tests/sites-setup.sh", "tests/release-panel-ci.sh"
+        "tests/clients-ci.sh", "tests/panel-ci.sh", "tests/features-ci.sh", "tests/release-panel-ci.sh"
     }:
         return "integration"
     if path in FAST_TESTS or (path.startswith("tests/unit-") and path.endswith(".sh")):
