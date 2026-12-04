@@ -98,7 +98,7 @@ fi
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-11-26"
+SCRIPT_VERSION="2026-12-04"
 
 # ---- Pinned versions (change only together with the checksums) -------------
 HY2_VERSION="v2.14.0"
