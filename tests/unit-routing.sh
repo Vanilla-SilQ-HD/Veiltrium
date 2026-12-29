@@ -28,14 +28,9 @@ if (REALITY_PORT=443; pick_port REALITY_PORT tcp xray 1 "") >/dev/null 2>&1; the
 if (pick_port TT_PORT both trusttunnel_end 1 "8443") >/dev/null 2>&1; then exit 1; fi
 unset -f ss
 
-NODE_BIN="$TMPD/veiltrium-node"
-(cd node && CGO_ENABLED=0 go build -mod=readonly -o "$NODE_BIN" .)
-[[ "$("$NODE_BIN" version)" == "$AWG_VERSION" ]]
+source tests/lib/awg-fixture.sh
 AWG_STATE="$TMPD/amneziawg.json"; AWG_SERVER="$TMPD/server.json"
-key() { openssl rand -base64 32; }
-jq -n --arg sk "$(key)" --arg hk "$(key)" --arg pk "$(key)" --arg psk "$(key)" '
-    {version:1, network:{port:4500, mtu:1350, ipv4:"10.44.55.0/24", ipv6:"fd50::/64", uplink:"eth0"},
-     enabled:true, private:$sk, header:$hk, clients:{main:{slot:2, private:$pk, psk:$psk}}}' > "$AWG_STATE"
+awg_fixture
 CL_NAMES=(bob); CL_STATE=(active); CL_REASON=("")
 CL_UUID=(22222222-2222-2222-2222-222222222222)
 CL_HPASS=(bobpass); CL_TPASS=(bobtt); CL_CREATED=(2026-10-20)
@@ -50,7 +45,7 @@ HOST=198.51.100.7; PUBLIC_IP="$HOST"; LABEL=Veiltrium
 HY2_SNI=hy.example.org; CERT_SHA="$(cert_sha256 "$TMPD/cert.pem")"; PK_SHA="$(cert_pubkey_sha256 "$TMPD/cert.pem")"
 H_AUTH=userpass; H_PASSWORD=mainpass; HY2_AUTH_MAIN="main:$H_PASSWORD"; REALITY_PORT=443
 R_SITE=site.example.org; R_UUID=11111111-1111-1111-1111-111111111111
-R_PUB="$(key | tr '+/' '-_' | tr -d '=')"; R_SID=abcd1234
+R_PUB="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"; R_SID=abcd1234
 tt_export_link() { printf 'tt://%s' "$1"; }
 traffic_client_json() { echo '{}'; }
 traffic_doc() { echo '{"clients":{}}'; }

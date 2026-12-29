@@ -25,6 +25,7 @@ setpaths() {   # $1 = root of one imaginary server
     XRAY_DIR="$1/usr/local/etc/xray"; XRAY_STATE="${XRAY_DIR}/reality.env"
     TT_DIR="$1/etc/trusttunnel"; TT_STATE="${TT_DIR}/node.env"
     SCANNER_DIR="$1/etc/veiltrium"; CANDIDATES_FILE="${SCANNER_DIR}/reality-candidates"
+    AWG_STATE="${SCANNER_DIR}/amneziawg.json"; AWG_SERVER="${SCANNER_DIR}/awg-server.json"
     PROBE_ENV="${SCANNER_DIR}/probe.env"; NODE_ENV="${SCANNER_DIR}/node.env"; CLIENTS_DIR="${SCANNER_DIR}/clients"
 }
 
@@ -368,6 +369,32 @@ check "${RC}" 1 "same Hysteria password but another Reality UUID: refused"
 rm -rf "${T}/other3"; setpaths "${T}/other3"; install -d -m 700 "${HY2_DIR}"; : > "${HY2_CONFIG}"
 try imp_run "${T}/other3" "${T}/node.vt"
 check "${RC}" 1 "leftovers of an unknown Hysteria config: refused"
+
+# Optional protocol state must round-trip with the client roster, including disabled peers.
+awg_round_trip() (
+    set -e
+    source tests/lib/awg-fixture.sh
+    RU_BYPASS=1
+    mknode "$T/awg-src" "$a48"
+    TMPD="$T/awg-w"; mkdir -p "$TMPD"
+    load_clients
+    awg_fixture
+    awg_plan; awg_save
+    local original="$AWG_STATE"
+    VT_EXPORT_PASSPHRASE="$PASS" export_node "$T/net.vt"
+    VT_IMPORT_PASSPHRASE="$PASS" imp_run "$T/awg-dst" "$T/net.vt"
+    cmp "$original" "$AWG_STATE"
+    jq -e '.clients.bob_2.disabled and (.clients.anna.disabled | not)' "$AWG_STATE" >/dev/null
+    grep -Fxq N_RU_BYPASS=1 "$NODE_ENV"
+    [[ "$(stat -c %a "$AWG_STATE")" == 600 ]]
+    rm -f -- "$CLIENTS_DIR/anna.env"
+    if (VT_EXPORT_PASSPHRASE="$PASS" export_node "$T/mismatch.vt"); then return 1; fi
+    [[ ! -e "$T/mismatch.vt" ]]
+)
+if command -v go >/dev/null; then
+    try awg_round_trip
+    check "$RC" 0 "AmneziaWG: migrate keys, disabled peers and routing, reject inconsistent rosters"
+fi
 
 # ---- whitelist ---------------------------------------------------------------------------
 for n in meta MANIFEST hysteria/node.env clients/anna.env clients/a_b-1.env; do
