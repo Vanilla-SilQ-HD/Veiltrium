@@ -23,6 +23,7 @@ Panel and node 0.2.0
 ### Changed
 - The single-file installer is generated from ordered source modules. CI verifies the generated file, runs isolated networking and key rotation tests, and checks published component hashes on both supported Ubuntu versions.
 - The installer preserves saved endpoints, checks for port and route conflicts, validates the client registry during encrypted migration and restores interrupted tunnel changes. Disabled clients no longer expose credentials in their files or the panel.
+- Import checks complete archive records and end markers before extracting any files.
 
 ## [2026-12-04] - 2026-12-04
 

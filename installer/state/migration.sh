@@ -316,9 +316,13 @@ export_decrypt() {
 # Lists the tar $1 first: only plain files, names from the fixed list, sane sizes. Then
 # unpacks it into the new directory $2 and checks the manifest and every file.
 export_unpack() {
-    local tarf="$1" dest="$2" line n=0 size name seen=" " mlist=" " f rel why
+    local tarf="$1" dest="$2" line n=0 size name seen=" " mlist=" " f rel why bytes end=0
     local re='^-[-rwxsStT]{9} [^[:space:]/]+/[^[:space:]/]+ +([0-9]+) [0-9-]+ [0-9:]+ (.+)$'
     local LC_ALL=C
+    # Veiltrium writes plain ustar records. GNU tar also accepts incomplete
+    # final records and ignores bytes after the first end marker.
+    bytes="$(stat -c %s -- "${tarf}")"
+    (( bytes >= 1024 && bytes % 512 == 0 )) || die "wrong passphrase or a damaged file; nothing was changed."
     tar -tvf "${tarf}" --quoting-style=literal > "${dest}.list" 2>/dev/null \
         || die "this is not a valid export (or the passphrase was wrong); nothing was changed."
     while IFS= read -r line; do
@@ -328,11 +332,16 @@ export_unpack() {
         [[ "${seen}" != *" ${name} "* ]] || die "the export lists a file twice; nothing was changed."
         seen+="${name} "
         (( 10#${size} <= 65536 )) || die "the export contains an oversized file; nothing was changed."
+        end=$(( end + 512 + (10#${size} + 511) / 512 * 512 ))
         n=$((n + 1))
         (( n <= 300 )) || die "the export contains too many files; nothing was changed."
     done < "${dest}.list"
     rm -f "${dest}.list"
     (( n >= 5 )) || die "the export is incomplete; nothing was changed."
+    # Require both zero blocks and check any remaining record padding.
+    if (( bytes < end + 1024 )) || ! cmp -s -i "${end}:0" -n "$(( bytes - end ))" "${tarf}" /dev/zero; then
+        die "the export has a damaged end marker or trailing data; nothing was changed."
+    fi
     install -d -m 700 "${dest}"
     ( umask 077; tar -xf "${tarf}" -C "${dest}" --no-same-owner --no-same-permissions ) 2>/dev/null \
         || die "could not unpack the export; nothing was changed."

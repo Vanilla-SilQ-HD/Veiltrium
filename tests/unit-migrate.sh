@@ -226,9 +226,12 @@ check "${r}" ok "wrong passphrase: a clear message"
 size="$(stat -c %s "${T}/node.vt")"
 for off in 40 $((size / 2)) $((size - 5)); do
     cp "${T}/node.vt" "${T}/tamper.vt"
-    printf '\377\376' | dd of="${T}/tamper.vt" bs=1 seek="${off}" conv=notrunc 2>/dev/null
-    try imp_run "${T}/dstt" "${T}/tamper.vt"
-    check "$([[ ${RC} -ne 0 && ! -e "${T}/dstt/etc/hysteria/node.env" ]] && echo refused)" refused "tampered ciphertext (byte ${off}): refused, nothing placed"
+    # Always change the selected byte, including when it was already 0xff.
+    byte="$(od -An -tu1 -N1 -j "${off}" "${T}/node.vt")"
+    if (( byte == 255 )); then printf '\000'; else printf '\377'; fi \
+        | dd of="${T}/tamper.vt" bs=1 seek="${off}" conv=notrunc status=none
+    try imp_run "${T}/damaged-${off}" "${T}/tamper.vt"
+    check "$([[ ${RC} -ne 0 && ! -e "${T}/damaged-${off}/etc/hysteria/node.env" ]] && echo refused)" refused "tampered ciphertext (byte ${off}): refused, nothing placed"
 done
 head -c $((size - 100)) "${T}/node.vt" > "${T}/trunc.vt"
 try imp_run "${T}/dstt" "${T}/trunc.vt"
@@ -244,6 +247,16 @@ setpaths "${T}/src"
 mkdir -p "${T}/base"
 TMPD="${T}/w1"; mkdir -p "${TMPD}"; VT_PASS="${PASS}"
 export_decrypt "${T}/node.vt" "${T}/base.tar"
+# Validate the tar boundary directly, independently of encryption and file checksums.
+try export_unpack "$T/base.tar" "$T/valid-tree"
+check "$RC" 0 "complete export has valid tar end markers"
+head -c -1 "$T/base.tar" > "$T/short.tar"
+try export_unpack "$T/short.tar" "$T/short-tree"
+check "$([[ $RC -ne 0 && ! -e "$T/short-tree" ]] && echo refused)" refused "incomplete tar record rejected before extraction"
+cp "$T/base.tar" "$T/tail.tar"
+printf 'X' | dd of="$T/tail.tar" bs=1 seek="$(($(stat -c %s "$T/tail.tar") - 1))" conv=notrunc status=none
+try export_unpack "$T/tail.tar" "$T/tail-tree"
+check "$([[ $RC -ne 0 && ! -e "$T/tail-tree" ]] && echo refused)" refused "nonzero final tar padding rejected before extraction"
 tar -xf "${T}/base.tar" -C "${T}/base"
 repack() {   # $1 = tree dir, $2 = output; $3.. = extra tar arguments (after the files)
     local tree="$1" out="$2" files
