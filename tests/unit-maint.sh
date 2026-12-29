@@ -29,10 +29,10 @@ for u in $(grep -oE 'veiltrium-[a-z-]+(@)?\.(service|timer|socket)' veiltrium.sh
 done
 check "${miss}" "" "uninstall: every veiltrium-* unit named in the script is in the unit lists"
 miss=""
-for u in hysteria-server.service xray.service trusttunnel.service; do
+for u in hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service; do
     [[ " ${UNINSTALL_UNITS[*]} " == *" ${u} "* ]] || miss+=" ${u}"
 done
-check "${miss}" "" "uninstall: the three proxy units are in the list"
+check "${miss}" "" "uninstall: all protocol units are in the list"
 # unit files written under /etc/systemd/system by a literal name
 miss=""
 for u in $(grep -oE '/etc/systemd/system/[A-Za-z0-9@.-]+\.(service|timer|socket)' veiltrium.sh | grep -v 'hy2-' | sort -u); do   # hy2-*: the old names, removed by remove_old_names
@@ -65,10 +65,10 @@ done
 # the users
 [[ " ${UNINSTALL_USERS[*]} " == *" hysteria "* && " ${UNINSTALL_USERS[*]} " == *" xray "* \
    && " ${UNINSTALL_USERS[*]} " == *" trusttunnel "* && " ${UNINSTALL_USERS[*]} " == *" veiltrium-panel "* ]]
-check $? 0 "uninstall: the four service users are listed"
+check $? 0 "uninstall: the service users are listed"
 # every useradd in the script has its user in the list
 miss=""
-for u in $(grep -oE 'useradd [^|]* (hysteria|xray|trusttunnel|veiltrium-panel)$' veiltrium.sh | awk '{print $NF}' | sort -u); do
+for u in $(grep -oE 'useradd [^|]* (hysteria|xray|trusttunnel|veiltrium-panel|veiltrium-awg)$' veiltrium.sh | awk '{print $NF}' | sort -u); do
     [[ " ${UNINSTALL_USERS[*]} " == *" ${u} "* ]] || miss+=" ${u}"
 done
 check "${miss}" "" "uninstall: every user the script creates is removed"

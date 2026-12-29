@@ -21,7 +21,7 @@ FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/ci_policy.py", "tests/tes
 
 
 def risk(path):
-    if path in CRITICAL or path.startswith("installer/") or path == "tools/build-installer.py":
+    if path in CRITICAL or path.startswith(("installer/", "node/")) or path == "tools/build-installer.py":
         return "full"
     if path in CI_WORKFLOWS:
         return "integration"
@@ -59,7 +59,7 @@ def changed_files(base, head):
 
 def installer_metadata(text):
     return dict(re.findall(
-        r'^(SCRIPT_VERSION|PANEL_VERSION|PANEL_SHA256_AMD64|PANEL_SHA256_ARM64)="([^"]*)"$',
+        r'^(SCRIPT_VERSION|PANEL_VERSION|PANEL_SHA256_AMD64|PANEL_SHA256_ARM64|NODE_SHA256_AMD64|NODE_SHA256_ARM64|AWG_VERSION)="([^"]*)"$',
         text, re.MULTILINE))
 
 
@@ -69,7 +69,7 @@ def release_metadata_changed(base, head):
         result = subprocess.run(["git", "show", f"{revision}:veiltrium.sh"],
                                 capture_output=True, text=True, check=False)
         metadata.append(installer_metadata(result.stdout))
-    return all(len(fields) == 4 for fields in metadata) and metadata[0] != metadata[1]
+    return all(len(fields) >= 4 for fields in metadata) and metadata[0] != metadata[1]
 
 
 def main():

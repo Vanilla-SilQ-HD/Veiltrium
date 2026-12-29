@@ -1,5 +1,5 @@
 name: Veiltrium panel release
-# A tag panel-vX.Y.Z builds the web panel for amd64 and arm64 and publishes the binaries
+# A tag panel-vX.Y.Z builds the panel and the independent node service for amd64 and arm64 and publishes the binaries
 # with their SHA-256 sums. The installer pins the version and the sums (PANEL_VERSION,
 # PANEL_SHA256_*), like the proxies it installs.
 on:
@@ -25,14 +25,24 @@ jobs:
         with:
           node-version: 24
       - name: Test
-        run: cd panel && mkdir -p web/dist && touch web/dist/.gitkeep && go vet ./... && go test ./...
+        run: |
+          set -euo pipefail
+          mkdir -p panel/web/dist && touch panel/web/dist/.gitkeep
+          for module in panel node; do
+            (cd "$module" && go vet ./... && go test -mod=readonly ./...)
+          done
       - name: Build
         run: |
           set -euo pipefail
           v="${GITHUB_REF_NAME#panel-v}"
-          for a in amd64 arm64; do bash panel/build.sh "dist/veiltrium-panel-linux-$a" "$a" "$v"; done
+          for a in amd64 arm64; do
+            bash panel/build.sh "dist/veiltrium-panel-linux-$a" "$a" "$v"
+            bash node/build.sh "dist/veiltrium-node-linux-$a" "$a"
+          done
+          bash node/notices.sh > dist/NODE-LICENSES.txt
+          test "$(dist/veiltrium-node-linux-amd64 version)" = "$(sed -n 's/^AWG_VERSION="\(.*\)"$/\1/p' veiltrium.sh)"
           test "$(dist/veiltrium-panel-linux-amd64 version)" = "$v"
-          cd dist && sha256sum veiltrium-panel-linux-* | tee SHA256SUMS
+          cd dist && sha256sum veiltrium-{node,panel}-linux-* NODE-LICENSES.txt | tee SHA256SUMS
       - name: Extract release notes
         run: |
           set -euo pipefail
@@ -48,6 +58,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/veiltrium-panel-linux-amd64 dist/veiltrium-panel-linux-arm64 dist/SHA256SUMS \
-            --title "Veiltrium panel ${GITHUB_REF_NAME#panel-v}" --latest=false \
+          gh release create "$GITHUB_REF_NAME" dist/veiltrium-{panel,node}-linux-{amd64,arm64} dist/NODE-LICENSES.txt dist/SHA256SUMS \
+            --verify-tag --title "Veiltrium panel and node ${GITHUB_REF_NAME#panel-v}" --latest=false \
             --notes-file "$RUNNER_TEMP/release-notes.md"

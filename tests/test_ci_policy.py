@@ -129,6 +129,12 @@ class DiffHandling(unittest.TestCase):
         Path("veiltrium.sh").write_text(self.fields.replace("2026-10-30", "2026-11-01"))
         self.assertTrue(release_metadata_changed(base, self.commit()))
 
+    def test_node_code_requires_full_and_a_new_node_pin_uses_the_component_release(self):
+        self.assertEqual(plan(["node/serve.go"])["profile"], "full")
+        base = self.release_fixture()
+        Path("veiltrium.sh").write_text(self.fields + 'NODE_SHA256_AMD64="123"\n')
+        self.assertTrue(release_metadata_changed(base, self.commit()))
+
     def test_changed_pin_switches_full_to_published_panel(self):
         base = self.release_fixture()
         Path("veiltrium.sh").write_text(self.fields.replace('AMD64="aaa"', 'AMD64="ccc"'))

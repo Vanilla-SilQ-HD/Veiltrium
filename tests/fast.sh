@@ -51,12 +51,22 @@ hmac_router() {
 }
 if have busybox && have openssl; then run hmac_router; fi
 
+if have go; then
+    node_check() { (cd node && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 -mod=readonly ./...); }
+    run node_check
+else
+    SKIPPED+=("AmneziaWG node (needs go)")
+fi
+
 # the web panel: Go tests and a full build (web interface embedded), when the tools exist
 if have go && have npm; then
     panel_check() {
         local tmp
         tmp="$(mktemp -d)"
-        bash panel/build.sh "${tmp}/veiltrium-panel" amd64 dev >/dev/null             && (cd panel && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)             && node panel/web/scripts/check-locales.mjs             && test "$("${tmp}/veiltrium-panel" version)" = dev
+        bash panel/build.sh "${tmp}/veiltrium-panel" amd64 dev >/dev/null \
+            && (cd panel && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...) \
+            && node panel/web/scripts/check-locales.mjs \
+            && test "$("${tmp}/veiltrium-panel" version)" = dev
         local rc=$?
         rm -rf "${tmp}"
         return "${rc}"

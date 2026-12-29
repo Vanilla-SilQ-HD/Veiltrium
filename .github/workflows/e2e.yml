@@ -74,6 +74,7 @@ jobs:
       NEEDRESTART_SUSPEND: "1"
       GH_TOKEN: ${{ github.token }}
       RELEASE_PANEL: ${{ inputs.release_panel }}
+      NODE_BINARY: ${{ !inputs.release_panel && '/tmp/veiltrium-node' || '' }}
       PANEL_BINARY: ${{ !inputs.release_panel && '/tmp/veiltrium-panel' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,7 +103,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Verify the release panel contains this source
+      - name: Verify the published panel and node contain this source
         if: ${{ inputs.release_panel }}
         run: |
           set -euo pipefail
@@ -110,11 +111,13 @@ jobs:
           [[ "$ref" =~ ^panel-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git fetch --no-tags --depth=1 origin "refs/tags/$ref"
           # Test-only files do not affect the shipped binary.
-          git diff --exit-code FETCH_HEAD HEAD -- panel ':(exclude)panel/*_test.go' ':(exclude)panel/web/scripts'
+          git diff --exit-code FETCH_HEAD HEAD -- panel node ':(exclude)node/*_test.go' ':(exclude)panel/*_test.go' ':(exclude)panel/web/scripts'
 
       - name: Build the web panel of this commit
         if: ${{ !inputs.release_panel }}
-        run: bash panel/build.sh /tmp/veiltrium-panel amd64 ci
+        run: |
+          bash panel/build.sh /tmp/veiltrium-panel amd64 ci
+          bash node/build.sh /tmp/veiltrium-node amd64
 
       - name: Install (first run)
         # GLOBALPING=0 (saved): the many re-runs below would exceed Globalping's anonymous limit;
@@ -125,12 +128,15 @@ jobs:
           if [[ "$RELEASE_PANEL" == true ]]; then
             sudo env -u PANEL_BINARY NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 GLOBALPING=0 bash ./veiltrium.sh
           else
-            sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 GLOBALPING=0 PANEL_BINARY=/tmp/veiltrium-panel bash ./veiltrium.sh
+            sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 GLOBALPING=0 NODE_BINARY=/tmp/veiltrium-node PANEL_BINARY=/tmp/veiltrium-panel bash ./veiltrium.sh
           fi
 
       - name: Verify the published panel and installed helper
         if: ${{ inputs.release_panel }}
         run: bash tests/release-panel-ci.sh
+
+      - name: AmneziaWG service, real client, forwarding, isolation and key rotation
+        run: bash tests/amneziawg-ci.sh
 
       - name: Assertions
         run: |
@@ -530,7 +536,7 @@ jobs:
           # as after an openssh-server upgrade with socket activation: no privilege separation dir
           sudo rm -rf /run/sshd
           # head closes the output after 5 lines, like a dropped SSH session without a terminal
-          sudo env NEEDRESTART_SUSPEND=1 PANEL_BINARY="${PANEL_BINARY:-}" bash -c 'set -o pipefail; bash ./veiltrium.sh | head -n 5'
+          sudo env NEEDRESTART_SUSPEND=1 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash -c 'set -o pipefail; bash ./veiltrium.sh | head -n 5'
           bash tests/longconn.sh running
           sudo rm -f /run/reboot-required
           sudo tail -n 120 /var/log/veiltrium-install.log | grep -F '== DONE ==' >/dev/null
@@ -558,7 +564,7 @@ jobs:
           sudo mkdir -p /run/systemd/system/hysteria-server.service.d
           printf '[Service]\nExecStartPre=/bin/false\n' | sudo tee /run/systemd/system/hysteria-server.service.d/ci.conf >/dev/null
           sudo systemctl daemon-reload
-          rc=0; sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 HY2_SNI=www.example.org PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/hf.log 2>&1 || rc=$?
+          rc=0; sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 HY2_SNI=www.example.org NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/hf.log 2>&1 || rc=$?
           sudo rm -rf /run/systemd/system/hysteria-server.service.d; sudo systemctl daemon-reload
           sudo systemctl reset-failed hysteria-server; sudo systemctl restart hysteria-server
           echo "rc=$rc"; test "$rc" = 1
@@ -570,7 +576,7 @@ jobs:
           sudo mkdir -p /run/systemd/system/trusttunnel.service.d
           printf '[Service]\nExecStartPre=/bin/false\n' | sudo tee /run/systemd/system/trusttunnel.service.d/ci.conf >/dev/null
           sudo systemctl daemon-reload
-          rc=0; sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 TT_PORT=9443 TT_SNI=www.example.org PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/tf.log 2>&1 || rc=$?
+          rc=0; sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 TT_PORT=9443 TT_SNI=www.example.org NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/tf.log 2>&1 || rc=$?
           sudo rm -rf /run/systemd/system/trusttunnel.service.d; sudo systemctl daemon-reload
           sudo systemctl reset-failed trusttunnel; sudo systemctl restart trusttunnel
           echo "rc=$rc"; test "$rc" = 2
@@ -595,7 +601,7 @@ jobs:
             echo "TrustTunnel client link is missing after rollback"; exit 1;
           }
           # the next normal run is clean and the links are the same as before
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/after.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/after.log 2>&1
           test "$links0" = "$(sudo grep -E '^(hysteria2|tt)://' /root/veiltrium/client.txt)"
           for _ in $(seq 1 30); do
             if systemctl is-active --quiet trusttunnel; then break; fi
@@ -612,18 +618,18 @@ jobs:
           pw="$(sudo awk -F= '$1=="H_PASSWORD"{print $2}' /etc/hysteria/node.env)"
           OTHER="/usr/local/etc/xray/reality.env /usr/local/etc/xray/config.json /etc/trusttunnel/node.env /etc/trusttunnel/cert.pem"
           other_before="$(sudo sha256sum $OTHER)"
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 HY2_SNI=bing.com PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig1.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 HY2_SNI=bing.com NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig1.log 2>&1
           sudo grep -x 'H_SNI=bing.com' /etc/hysteria/node.env
           sudo openssl x509 -in /etc/hysteria/server.crt -noout -checkhost bing.com | grep -F 'does match' >/dev/null
           grep -F "Hysteria SNI changes: ${H0} -> bing.com" /tmp/mig1.log >/dev/null
           test "$(sudo sha256sum $OTHER)" = "$other_before"      # Reality and TrustTunnel untouched
           crt="$(sudo sha256sum /etc/hysteria/server.crt)"
           # the setting is saved: a run without variables keeps it (no new certificate)
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig2.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig2.log 2>&1
           sudo grep -x 'H_SNI=bing.com' /etc/hysteria/node.env
           test "$(sudo sha256sum /etc/hysteria/server.crt)" = "$crt"
           # "auto": a name of its own again - never the Reality site; same password, new certificate
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 HY2_SNI=auto PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig3.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 HY2_SNI=auto NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig3.log 2>&1
           H="$(sudo awk -F= '$1=="H_SNI"{print $2}' /etc/hysteria/node.env)"
           T="$(sudo awk -F= '$1=="T_SNI"{print $2}' /etc/trusttunnel/node.env)"
           echo "auto -> $H (reality $SITE, trusttunnel $T)"
@@ -633,11 +639,11 @@ jobs:
           test "$(sudo sha256sum $OTHER)" = "$other_before"
           # TrustTunnel hostname: its own setting as well, same credentials
           tt_pass="$(sudo awk -F= '$1=="T_PASS"{print $2}' /etc/trusttunnel/node.env)"
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 TT_SNI=www.example.com PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig4.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 TT_SNI=www.example.com NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig4.log 2>&1
           sudo grep -x 'T_SNI=www.example.com' /etc/trusttunnel/node.env
           sudo grep -x "H_SNI=${H}" /etc/hysteria/node.env
           test "$(sudo awk -F= '$1=="T_PASS"{print $2}' /etc/trusttunnel/node.env)" = "$tt_pass"
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 TT_SNI=auto PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig5.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 TT_SNI=auto NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/mig5.log 2>&1
           T="$(sudo awk -F= '$1=="T_SNI"{print $2}' /etc/trusttunnel/node.env)"
           test "$T" != "$SITE"; test "$T" != "$H"; test "$T" != www.example.com
           URL="$(sudo grep -m1 '^hysteria2://' /root/veiltrium/client.txt)"
@@ -661,7 +667,7 @@ jobs:
           sudo nft add chain inet citest out '{ type filter hook output priority 10; policy accept; }'
           sudo nft add rule inet citest out meta skuid "$(id -u xray)" tcp dport 443 drop
           rc=0
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/fail.log 2>&1 || rc=$?
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/fail.log 2>&1 || rc=$?
           sudo nft delete table inet citest
           echo "rc=$rc"
           [ "$rc" = 2 ]
@@ -683,7 +689,7 @@ jobs:
         if: ${{ inputs.profile == 'full' }}
         run: |
           set -euo pipefail
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 REALITY_PORT=8444 TT_PORT=9443 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p1.log 2>&1             || { tail -40 /tmp/p1.log; exit 1; }
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 REALITY_PORT=8444 TT_PORT=9443 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p1.log 2>&1             || { tail -40 /tmp/p1.log; exit 1; }
           sudo ss -Htlpn 'sport = :8444' | grep '"xray"' >/dev/null
           sudo ss -Htulpn 'sport = :9443' | grep '"trusttunnel_end"' >/dev/null
           FILES="/usr/local/etc/xray/config.json /etc/trusttunnel/vpn.toml /etc/nftables.conf"
@@ -692,7 +698,7 @@ jobs:
           before="$(sudo sha256sum $FILES)"; ids0="$(ids)"; links0="$(links)"
           links | grep -F ':8444?' >/dev/null
           # a plain re-run: same ports, same files, same links, nothing restarted
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p2.log 2>&1 || { tail -40 /tmp/p2.log; exit 1; }
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p2.log 2>&1 || { tail -40 /tmp/p2.log; exit 1; }
           test "$before" = "$(sudo sha256sum $FILES)"
           test "$ids0" = "$(ids)"
           test "$links0" = "$(links)"
@@ -703,7 +709,7 @@ jobs:
           grep -F 'clients main + 0 added' /tmp/p3.log >/dev/null
           grep -F 'port 8444' /tmp/p3.log >/dev/null
           # back to the defaults, explicitly
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 REALITY_PORT=443 TT_PORT=8443 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p4.log 2>&1
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 REALITY_PORT=443 TT_PORT=8443 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p4.log 2>&1
           sudo ss -Htlpn 'sport = :443' | grep '"xray"' >/dev/null
 
       - name: Added clients (real clients on every protocol, re-run, rollback, revoke)
@@ -722,13 +728,15 @@ jobs:
           set -euo pipefail
           sudo systemctl stop veiltrium-traffic.timer
           trap 'sudo systemctl start veiltrium-traffic.timer' EXIT
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --add-client carol
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --add-client carol
           bash tests/features-ci.sh d
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --remove-client carol
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --remove-client carol
 
       - name: Verify the source panel survived installer re-runs
         if: ${{ !inputs.release_panel }}
-        run: cmp /tmp/veiltrium-panel /usr/local/bin/veiltrium-panel
+        run: |
+          cmp /tmp/veiltrium-panel /usr/local/bin/veiltrium-panel
+          cmp /tmp/veiltrium-node /usr/local/lib/veiltrium/veiltrium-node
 
       - name: Diagnostics
         if: always()
@@ -736,6 +744,7 @@ jobs:
           sudo journalctl -u hysteria-server --no-pager -n 60 || true
           sudo journalctl -u xray --no-pager -n 40 || true
           sudo journalctl -u trusttunnel --no-pager -n 30 || true
+          sudo journalctl -u veiltrium-awg --no-pager -n 30 || true
           sudo tail -n 30 /var/log/fail2ban.log || true
           sudo tail -n 120 /var/log/veiltrium-install.log | sed -E 's/[0-9a-f]{48}/<pw>/g' || true
           sudo jq . /var/lib/veiltrium/report.json || true

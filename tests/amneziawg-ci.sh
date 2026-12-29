@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The installed service and an isolated client/server test using the upstream
+# client, not the server's own profile parser.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+w="$(mktemp -d)"
+trap 'rm -rf -- "$w"' EXIT
+node=/usr/local/lib/veiltrium/veiltrium-node
+systemctl is-active --quiet veiltrium-awg
+systemctl is-enabled --quiet veiltrium-awg
+[[ "$(systemctl show veiltrium-awg -p User --value)" == veiltrium-awg ]]
+pid="$(systemctl show veiltrium-awg -p MainPID --value)"
+sudo grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$pid/status"
+sudo nft list chain inet veiltrium awg_nat | grep -q 'masquerade'
+sudo nft list chain inet veiltrium input | grep -q 'iifname "vtawg0" drop'
+for f in /etc/veiltrium/{amneziawg,awg-server}.json /root/veiltrium/client.awg.conf; do
+    [[ "$(sudo stat -c '%a %U' "$f")" == '600 root' ]]
+done
+sudo jq -e '(.peers|keys)==["main"] and (.peers.main | has("private") | not)' /etc/veiltrium/awg-server.json >/dev/null
+sudo bash ./veiltrium.sh --status --json - | jq -e '
+    .amneziawg.ready and .amneziawg.active_peers==1 and .services["veiltrium-awg"]=="active"
+    and .amneziawg.mtu>=1280 and .amneziawg.port>=1024 and .routing.requested' >/dev/null
+sudo bash ./veiltrium.sh --show-client main --json - > "$w/client.json"
+jq -erj '.amneziawg.config' "$w/client.json" | sudo cmp -s - /root/veiltrium/client.awg.conf
+routes=()
+if sudo test -s /etc/veiltrium/ru-routes.json; then
+    jq -erj '.amneziawg.config_ru' "$w/client.json" | sudo cmp -s - /root/veiltrium/client.awg.ru.conf
+    jq -e '.routing.ru_direct and (.amneziawg.ip_list|length)>3000 and
+       (.singbox_profile.route.rules|any(has("ip_cidr"))) and
+       (.singbox_full.route.rules|all(has("ip_cidr")|not)) and (.trusttunnel.config_ru | contains("exclusions = "))' "$w/client.json" >/dev/null
+    routes+=(/etc/veiltrium/ru-routes.json)
+else
+    jq -e '(.routing.ru_direct|not) and .amneziawg.config_ru==null' "$w/client.json" >/dev/null
+fi
+
+(cd node && CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$w/amneziawg-go" github.com/amnezia-vpn/amneziawg-go/v3)
+gh release download v3.1.20260812 --repo amnezia-vpn/amneziawg-tools --pattern ubuntu-22.04-amneziawg-tools.zip --output "$w/awg.zip"
+echo "919e9d0a367c7c72f9c16b7d0a9e4840b943628353b2210a33cb4b582785ba56  $w/awg.zip" | sha256sum -c -
+unzip -p "$w/awg.zip" '*/awg' > "$w/awg"
+chmod 700 "$w/awg"
+sudo unshare --mount --net --pid --fork --mount-proc bash tests/amneziawg-netns.sh \
+    "$node" "$w/amneziawg-go" "$w/awg" "${routes[@]}"

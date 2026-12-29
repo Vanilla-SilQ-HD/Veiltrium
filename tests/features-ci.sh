@@ -16,11 +16,11 @@ FAST_URL=http://11.22.33.44/fast       # 8 MB, no rate limit (tests/sites-setup.
 FAST_MIN=8000000
 WHAT=204                               # what the client cases fetch: 204 (a probe) | big (the fast file, then a counter read)
 
-inst() { sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh "$@"; }
+inst() { sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh "$@"; }
 instenv() {   # VAR=value ... [installer arguments]
     local -a e=()
     while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do e+=("$1"); shift; done
-    sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" ${e[@]+"${e[@]}"} bash ./veiltrium.sh "$@"
+    sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" ${e[@]+"${e[@]}"} bash ./veiltrium.sh "$@"
 }
 collect() { sudo bash ./veiltrium.sh --collect-traffic > /dev/null 2>&1 || true; }
 code204() {
@@ -192,6 +192,7 @@ if inst --reset-client main > "$W/rm.log" 2>&1; then fail "reset-client accepted
 grep -F 'VT_RECONFIGURE=1' "$W/rm.log" > /dev/null
 OLD_H="$C_H"; cp "$W/c4.json" "$W/old4.json"; OLD_TP="$C_TP"
 main0="$(creds "$MAIN")"
+awg0="$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)"
 inst --reset-client carol > "$W/reset.log" 2>&1 || { cat "$W/reset.log"; exit 1; }
 grep -F 'Client carol reset' "$W/reset.log" > /dev/null
 load_carol
@@ -224,6 +225,7 @@ sudo bash ./veiltrium.sh --list-clients --json - 2>/dev/null | jq -e '.clients[]
     | .limit == 5000000000 and .reset == "monthly" and .state == "active"'
 inst --set-client carol --limit none --reset none > "$W/set2.log" 2>&1 || { cat "$W/set2.log"; exit 1; }
 test "$ids0" = "$(ids)"
+test "$awg0" != "$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)" || fail "AmneziaWG key unchanged after reset"
 # a quota: counting starts when the limit is set; the traffic below passes it
 inst --set-client carol --limit 1M > "$W/set3.log" 2>&1 || { cat "$W/set3.log"; exit 1; }
 state_is carol active ""
@@ -238,6 +240,11 @@ fi
 state_is carol disabled quota || fail "carol is not disabled for the quota"
 sudo bash ./veiltrium.sh --list-clients --json - 2>/dev/null | jq -e '.clients[] | select(.name == "carol") | .period_bytes >= 1000000'
 sudo head -n1 "$CF" | grep -F 'DISABLED (quota)' > /dev/null
+sudo test ! -e /root/veiltrium/clients/carol.awg.conf
+sudo test ! -e /root/veiltrium/clients/carol.awg.ru.conf
+sudo test ! -e /root/veiltrium/clients/carol.tt.toml
+sudo jq -e '.peers.carol == null' /etc/veiltrium/awg-server.json >/dev/null
+inst --show-client carol --json - | jq -e '.amneziawg == null and .trusttunnel.config == null and .singbox_profile == null' >/dev/null
 if sudo grep -F 'carol' /etc/hysteria/config.yaml /usr/local/etc/xray/config.json /etc/trusttunnel/credentials.toml; then
     fail "the disabled client is still in a config"
 fi
@@ -249,6 +256,7 @@ inst --set-client carol --limit none > "$W/set4.log" 2>&1 || { cat "$W/set4.log"
 state_is carol active ""
 carol_expect 204
 sudo head -n1 "$CF" | grep -F 'DISABLED' && fail "the DISABLED header stayed"
+awg1="$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)"
 # manual disable: survives --enforce, ends with --enable-client
 inst --disable-client carol > "$W/dis.log" 2>&1 || { cat "$W/dis.log"; exit 1; }
 state_is carol disabled manual
@@ -256,6 +264,7 @@ carol_expect not204
 inst --enforce > "$W/enf2.log" 2>&1 || { cat "$W/enf2.log"; exit 1; }
 state_is carol disabled manual || fail "--enforce lifted a manual disable"
 inst --enable-client carol > "$W/ena.log" 2>&1 || { cat "$W/ena.log"; exit 1; }
+test "$awg1" = "$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)" || fail "enable changed AmneziaWG identity"
 state_is carol active ""
 carol_expect 204
 # an expired date
@@ -288,7 +297,7 @@ sudo bash ./veiltrium.sh --status --json - 2>/dev/null | jq -e '.standby == ["20
 # Simulate a second node's saved-state snapshot without opening a remote control port.
 # The source address differs; the shared state must still match. The other standby
 # remains unverified, and changing a local restriction must invalidate the match.
-receipt="$(sudo env PUBLIC_IP=203.0.113.5 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --standby-receipt)"
+receipt="$(sudo env PUBLIC_IP=203.0.113.5 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --standby-receipt)"
 sudo bash ./veiltrium.sh --verify-standby "$receipt" --json - > "$W/standby-state.json"
 jq -e '.servers[0].state == "matching" and .servers[1].state == "unverified"' "$W/standby-state.json" > /dev/null
 # --watch must reload real clients, deduplicate transitions and recover on the CLI path.
@@ -450,6 +459,7 @@ sshf0="$(sudo sh -c 'sha256sum /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*')"
 sudo rm -f "$EXPF"
 if instenv VT_EXPORT_PASSPHRASE=short --export "$EXPF" > "$W/ex0.log" 2>&1; then fail "a short passphrase was accepted"; fi
 sudo test ! -e "$EXPF"
+awg_export="$(sudo sha256sum /root/veiltrium/client.awg.conf /root/veiltrium/clients/carol.awg.conf)"
 instenv VT_EXPORT_PASSPHRASE="$PASS" --export "$EXPF" > "$W/ex.log" 2>&1 || { cat "$W/ex.log"; exit 1; }
 test "$(sudo stat -c %a "$EXPF")" = 600
 if sudo grep -a -F "$(sudo awk -F= '$1=="H_PASSWORD"{print $2}' /etc/hysteria/node.env)" "$EXPF"; then fail "the export is not encrypted"; fi
@@ -468,7 +478,7 @@ test -z "$(sudo ss -Htulpn 'sport = :443 or sport = :8443 or sport = :2096')" ||
 if sudo nft list table inet veiltrium > /dev/null 2>&1; then fail "the firewall table is still loaded"; fi
 sudo nft -c -f /etc/nftables.conf
 if sudo grep -F veiltrium /etc/nftables.conf; then fail "/etc/nftables.conf still names veiltrium"; fi
-for u in hysteria xray trusttunnel veiltrium-panel; do if id -u "$u" > /dev/null 2>&1; then fail "the user $u is still there"; fi; done
+for u in hysteria xray trusttunnel veiltrium-awg veiltrium-panel; do if id -u "$u" > /dev/null 2>&1; then fail "the user $u is still there"; fi; done
 for p in /etc/hysteria /usr/local/etc/xray /etc/trusttunnel /etc/veiltrium /var/lib/veiltrium /root/veiltrium \
          /usr/local/bin/hysteria /usr/local/bin/xray /usr/local/bin/trusttunnel_endpoint /usr/local/bin/veiltrium-panel /usr/local/bin/veiltrium; do
     if sudo test -e "$p"; then fail "left over: $p"; fi
@@ -491,6 +501,7 @@ instenv GLOBALPING=0 "${panel_args[@]}" VT_IMPORT_PASSPHRASE="$PASS" --import "$
 grep -F 'Imported the node of' "$W/imp.log" > /dev/null
 if [[ "${RELEASE_PANEL:-false}" == true ]]; then bash tests/release-panel-ci.sh; fi
 if sudo grep -F 'ERROR:' /var/log/veiltrium-install.log; then fail "the import logged an error"; fi
+test "$awg_export" = "$(sudo sha256sum /root/veiltrium/client.awg.conf /root/veiltrium/clients/carol.awg.conf)" || fail "AmneziaWG profiles changed on import"
 links1="$(creds "$MAIN" "$CF")"
 [ "$links0" = "$links1" ] || { echo "links changed:"; diff <(echo "$links0") <(echo "$links1") | sed -E 's/[0-9a-f]{20,}/<secret>/g'; exit 1; }
 sudo bash ./veiltrium.sh --list-clients --json - 2>/dev/null | jq -e '.clients | map(.name) == ["main", "carol"]'
@@ -502,7 +513,7 @@ T_P="$(sudo awk -F= '$1=="T_PASS"{print $2}' /etc/trusttunnel/node.env)"
 TSNI="$(sudo awk -F= '$1=="T_SNI"{print $2}' /etc/trusttunnel/node.env)"
 carol_expect 204
 test "$ssh0" = "$(sudo sshd -T | sort | sha256sum)" || fail "the SSH settings differ after the import"
-sudo env GLOBALPING=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --diagnose > "$W/diag.log" 2>&1 || { cat "$W/diag.log"; exit 1; }
+sudo env GLOBALPING=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --diagnose > "$W/diag.log" 2>&1 || { cat "$W/diag.log"; exit 1; }
 if grep -F 'ERROR' "$W/diag.log"; then fail "--diagnose printed an error after the import"; fi
 sudo rm -f "$EXPF"
 echo "features: all checks passed"
