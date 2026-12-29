@@ -76,7 +76,7 @@ test "$(link tt)" = "$TT_LINK0"
 test "$(link vless)" = "${VLESS0/sni=${R0}&/sni=good2.cand.test&}"
 grep -F 'change only sni (server_name)' /tmp/s1.log >/dev/null
 sudo jq -e '.links_to_update == ["vless: only sni / server_name changes to good2.cand.test"]' /var/lib/veiltrium/report.json
-sudo ip netns exec ext openssl s_client -connect 192.0.2.1:443 -servername good2.cand.test \
+sudo ip netns exec ext openssl s_client -connect "192.0.2.1:${VT_TEST_REALITY_PORT:-443}" -servername good2.cand.test \
     -verify_hostname good2.cand.test -verify_return_error </dev/null 2>/dev/null | grep -F 'Verify return code: 0 (ok)'
 test "$(reality_via good2.cand.test)" = 204
 
@@ -98,7 +98,7 @@ test "$(systemctl show xray -p ActiveEnterTimestampMonotonic --value)" = "$T1"
 # 6) the new site passes the isolated test but fails on the production port -> rollback, exit 2
 sudo nft add table inet citest
 sudo nft add chain inet citest out '{ type filter hook output priority 10; policy accept; }'
-sudo nft add rule inet citest out meta skuid 0 ip daddr 127.0.0.1 tcp dport 443 drop
+sudo nft add rule inet citest out meta skuid 0 ip daddr 127.0.0.1 tcp dport "${VT_TEST_REALITY_PORT:-443}" drop
 rc=0; inst REALITY_SNI=good2.cand.test -- --reselect-reality > /tmp/rb.log 2>&1 || rc=$?
 sudo nft delete table inet citest
 echo "rc=$rc"; test "$rc" = 2
@@ -116,12 +116,12 @@ test "$(sudo sha256sum "$XCFG" "$RENV")" = "$CFG1"
 
 # 8) interrupted in the middle of a switch, AFTER the new config is live.
 PENDING=/var/lib/veiltrium/txn/reality/pending
-kill_during_apply() {   # $1 = signal, $2 = new Reality port (default 443)
-    local new_port="${2:-443}"
+kill_during_apply() {   # $1 = signal, $2 = new Reality port (original port by default)
+    local new_port="${2:-${VT_TEST_REALITY_PORT:-443}}"
     sudo rm -f /tmp/inst.pid
     # A background job of a non-interactive shell starts with SIGINT ignored, and bash cannot
     # trap a signal ignored on entry: restore the default first, as in a terminal.
-    sudo setsid python3 -c 'import os, signal
+    sudo env NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" setsid python3 -c 'import os, signal
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 open("/tmp/inst.pid", "w").write(str(os.getpid()))
 env = dict(os.environ, NEEDRESTART_SUSPEND="1", VT_AUTO_REBOOT="0", REALITY_SNI="good2.cand.test", REALITY_PORT="'"${new_port}"'")
@@ -196,14 +196,14 @@ rc=0; inst REALITY_PORT=8444 -- > /tmp/port-rb.log 2>&1 || rc=$?
 sudo nft delete table inet citest
 echo "rc=$rc"; test "$rc" = 2
 restored
-sudo nft list chain inet veiltrium input | grep -F 'tcp dport 443 accept' >/dev/null
+sudo nft list chain inet veiltrium input | grep -F "tcp dport ${VT_TEST_REALITY_PORT:-443} accept" >/dev/null
 if sudo nft list chain inet veiltrium input | grep -F 'tcp dport 8444 accept' >/dev/null; then
     echo "the failed Reality port stayed open"; exit 1
 fi
 if sudo ss -Htlpn 'sport = :8444' | grep -F '"xray"' >/dev/null; then
     echo "Xray still listens on the failed port"; exit 1
 fi
-sudo grep -m1 '^vless://' "$CLIENT" | grep -F ':443?' >/dev/null
+sudo grep -m1 '^vless://' "$CLIENT" | grep -F ":${VT_TEST_REALITY_PORT:-443}?" >/dev/null
 test -z "$(sudo find /var/lib/veiltrium/txn -name pending)"
 sudo jq -e '.rollbacks | length >= 1' /var/lib/veiltrium/report.json
 

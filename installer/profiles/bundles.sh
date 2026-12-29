@@ -30,7 +30,7 @@ client_sub_b64() {
     printf '%s' "$(client_sub_links "$1")" | base64 -w0
 }
 
-# A complete sing-box profile (phones: TUN inbound) of client $1 as JSON (sing-box 1.12+):
+# A complete sing-box profile (phones: TUN inbound) of client $1 as JSON:
 # the Hysteria 2 and VLESS Reality outbounds with the standby ones, a urltest group "auto",
 # a selector "proxy" (default auto), DNS over HTTPS through the proxy, sniffing and DNS hijack.
 client_singbox_profile_json() {
@@ -56,7 +56,7 @@ client_singbox_full_json() {
         . as $ob | $ARGS.positional as $tags |
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
-         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true, stack: "mixed"}],
+         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true}],
          outbounds: ($ob + [
            {type: "urltest", tag: "auto", outbounds: $tags, url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50},
            {type: "selector", tag: "proxy", outbounds: (["auto"] + $tags), default: "auto"},
@@ -115,7 +115,7 @@ phones_section_text() {
 ${num}) Phones and apps
 ${files}
    - Apps built on sing-box (Hiddify, NekoBox, Karing, sing-box SFA/SFI): import the sing-box
-     profile (sing-box 1.12 or newer); the Hysteria certificate pin is checked there.
+     profile with a current core that supports Reality. The Hysteria certificate pin is checked there.
    - Apps built on Xray (v2rayNG, v2rayN, Happ): paste the subscription (base64) or the links.
      Hysteria 2 support and its certificate pin vary by app: prefer VLESS Reality there.
    - Keenetic router (AWG Manager): VLESS and TrustTunnel by link; Hysteria only as the
@@ -131,11 +131,13 @@ EOF
 # $1 = client ("main" or an added one), $2 = its tt:// link ("" = none), $3 = its file.
 client_details() {
     local name="$1" tt="$2" file="$3" hy_user hy_pass uuid auth jauth reality_text="" tt_text="" foot
-    local hy2_obj vless_obj awg_entries hy2_sb_links="" vless_sb_links="" tt_sb_links="" awg_end="" i l dis_text=""
+    local hy2_obj vless_obj awg_entries hy2_sb_links="" vless_sb_links="" tt_sb_links="" awg_end="" i l
     local phones_text
     i="$(client_index "${name}")"
     if [[ -n "${i}" && "${CL_STATE[i]:-}" == "disabled" ]]; then
-        dis_text="$(client_disabled_line "${name}" "${CL_REASON[i]}")"$'\n'
+        client_disabled_line "${name}" "${CL_REASON[i]}"
+        printf '\nThis client is disabled. Enable it before exporting connection details.\n'
+        return 0
     fi
     client_creds "${name}"
     hy_user="${CC_USER}"; hy_pass="${CC_PASS}"; uuid="${CC_UUID}"; auth="${CC_AUTH}"
@@ -218,7 +220,7 @@ EOF
     fi
     phones_text="$(phones_section_text "${file%.txt}" "${name}" "$2")"
     cat <<EOF
-${dis_text}Veiltrium connection details: node ${LABEL}, client ${name} ($(date '+%Y-%m-%d %H:%M %Z'))
+Veiltrium connection details: node ${LABEL}, client ${name} ($(date '+%Y-%m-%d %H:%M %Z'))
 Keep this secret: the links and configs contain passwords and keys.
 
 Server:   ${HOST}
@@ -276,7 +278,7 @@ tt_standby_links() {
 # ${CLIENT_FILES_DIR}) and removes the files of clients that no longer exist.
 # TT_URL = the main client's tt:// link ("" = no TrustTunnel).
 write_client_files() {
-    local i f n tt l
+    local i f n tt
     install -d -m 700 "${VT_ROOT_DIR}"
     install -m 600 /dev/null "${CLIENT_FILE}.new"
     tt_standby_links "${T_USER}" "${TT_URL}"
@@ -292,14 +294,7 @@ write_client_files() {
     for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
         tt=""
         f="${CLIENT_FILES_DIR}/${CL_NAMES[i]}.txt"
-        if [[ "${CL_STATE[i]:-}" == "disabled" ]]; then
-            # not in the TrustTunnel credentials: the endpoint cannot build its link; keep the old ones
-            tt="$(grep -m1 '^tt://' "${f}" 2>/dev/null || true)"
-            TT_STANDBY_LINKS=()
-            if [[ -n "${tt}" ]]; then
-                while IFS= read -r l; do TT_STANDBY_LINKS+=("${l}"); done < <(grep '^tt://' "${f}" | tail -n +2 || true)
-            fi
-        else
+        if [[ "${CL_STATE[i]:-}" != "disabled" ]]; then
             if [[ -n "${TT_URL}" ]]; then
                 tt="$(tt_export_link "${CL_NAMES[i]}")"
                 if [[ -z "${tt}" ]]; then tt="$(grep -m1 '^tt://' "${f}" 2>/dev/null || true)"; fi

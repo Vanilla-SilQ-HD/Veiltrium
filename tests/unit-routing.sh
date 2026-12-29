@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Exercise generated files and the panel API together, including documents
+# larger than the maximum size of one process argument. No host configuration.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source ./veiltrium.sh
+TMPD="$(mktemp -d)"
+trap 'rm -rf -- "$TMPD"' EXIT
+umask 077
+
+# Free defaults stay put, collisions move only unpinned ports. TCP and UDP
+# may share a number. Existing managed sockets must survive a second run.
+ss() {
+    if [[ "$1" == -Htlpn && "$2" == 'sport = :443' ]]; then
+        printf '%s\n' 'LISTEN 0 1 *:443 *:* users:(("web",pid=1,fd=2))'
+    elif [[ "$1" == -Htulpn && "$2" == 'sport = :8443' ]]; then
+        printf '%s\n' 'LISTEN 0 1 *:8443 *:* users:(("trusttunnel_end",pid=3,fd=4))'
+    fi
+}
+HY2_PORT=443; REALITY_PORT=443; TT_PORT=8443
+pick_port HY2_PORT udp hysteria "" ""
+[[ "$HY2_PORT" == 443 ]]
+pick_port REALITY_PORT tcp xray "" ""
+[[ "$REALITY_PORT" -ge 10000 && "$REALITY_PORT" -lt 30000 ]]
+pick_port TT_PORT both trusttunnel_end 1 ""
+[[ "$TT_PORT" == 8443 ]]
+if (REALITY_PORT=443; pick_port REALITY_PORT tcp xray 1 "") >/dev/null 2>&1; then exit 1; fi
+if (pick_port TT_PORT both trusttunnel_end 1 "8443") >/dev/null 2>&1; then exit 1; fi
+unset -f ss
+
+NODE_BIN="$TMPD/veiltrium-node"
+(cd node && CGO_ENABLED=0 go build -mod=readonly -o "$NODE_BIN" .)
+[[ "$("$NODE_BIN" version)" == "$AWG_VERSION" ]]
+AWG_STATE="$TMPD/amneziawg.json"; AWG_SERVER="$TMPD/server.json"
+key() { openssl rand -base64 32; }
+jq -n --arg sk "$(key)" --arg hk "$(key)" --arg pk "$(key)" --arg psk "$(key)" '
+    {version:1, network:{port:4500, mtu:1350, ipv4:"10.44.55.0/24", ipv6:"fd50::/64", uplink:"eth0"},
+     enabled:true, private:$sk, header:$hk, clients:{main:{slot:2, private:$pk, psk:$psk}}}' > "$AWG_STATE"
+CL_NAMES=(bob); CL_STATE=(active); CL_REASON=("")
+CL_UUID=(22222222-2222-2222-2222-222222222222)
+CL_HPASS=(bobpass); CL_TPASS=(bobtt); CL_CREATED=(2026-10-20)
+awg_plan; awg_save; load_awg
+[[ "$AWG_LISTEN" == 4500 && "$AWG_LINK_MTU" == 1350 && "$AWG_PEERS" == 2 ]]
+VT_ROOT_DIR="$TMPD"; CLIENT_FILE="$TMPD/client.txt"; CLIENT_FILES_DIR="$TMPD/clients"
+TT_DIR="$TMPD"; T_SNI=tt.example.org; T_IPV6=false; T_USER=vpn; T_PASS=placeholder
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$TMPD/private.pem" -out "$TMPD/cert.pem" -subj "/CN=$T_SNI" -days 1 2>/dev/null
+TT_URL=tt://example; TT_BIN=/nonexistent/tt
+HOST=198.51.100.7; PUBLIC_IP="$HOST"; LABEL=Veiltrium
+HY2_SNI=hy.example.org; CERT_SHA="$(cert_sha256 "$TMPD/cert.pem")"; PK_SHA="$(cert_pubkey_sha256 "$TMPD/cert.pem")"
+H_AUTH=userpass; H_PASSWORD=mainpass; HY2_AUTH_MAIN="main:$H_PASSWORD"; REALITY_PORT=443
+R_SITE=site.example.org; R_UUID=11111111-1111-1111-1111-111111111111
+R_PUB="$(key | tr '+/' '-_' | tr -d '=')"; R_SID=abcd1234
+tt_export_link() { printf 'tt://%s' "$1"; }
+traffic_client_json() { echo '{}'; }
+traffic_doc() { echo '{"clients":{}}'; }
+RU_BYPASS=1; RU_ROUTES="$TMPD/routes.json"
+if [[ -n "${VT_TEST_POLICY:-}" ]]; then
+    cp "$VT_TEST_POLICY" "$RU_ROUTES"
+else
+    jq -nc --arg date "$(date -u +%F)" '
+        {date:$date, domains:["ru","xn--p1ai"],
+         direct:([range(9000) | "198.\((. / 256 | floor)).\(.%256).0/24"] + ["2001:db8::/32"]),
+         allowed:"0.0.0.0/1, 128.0.0.0/2, ::/0"}' > "$RU_ROUTES"
+fi
+load_ru_routes; [[ "$RU_READY" == 1 ]]
+write_client_files
+base="$TMPD/clients/bob"
+MODE=show-client; JSON_OUT="$TMPD/result.json"
+touch "$JSON_OUT"; chmod 644 "$JSON_OUT"
+client_json bob tt://bob | json_emit
+[[ "$(stat -c %a "$JSON_OUT")" == 600 && "$(stat -c %s "$JSON_OUT")" -gt 131072 ]]
+jq -e '.routing.ru_direct and (.amneziawg.ip_list|length)>3000 and
+    (.singbox_profile.route.rules|any(has("ip_cidr"))) and (.singbox_full.route.rules|all(has("ip_cidr") | not))
+    and .hysteria2.auth=="bob:bobpass" and .vless.outbound.uuid=="22222222-2222-2222-2222-222222222222"' "$JSON_OUT" >/dev/null
+for pair in awg.conf:amneziawg.config awg.ru.conf:amneziawg.config_ru tt.toml:trusttunnel.config tt.ru.toml:trusttunnel.config_ru; do
+    f="$base.${pair%:*}"; [[ "$(stat -c %a "$f")" == 600 ]]
+    jq -erj ".${pair#*:}" "$JSON_OUT" | cmp -s - "$f"
+done
+jq -e --slurpfile sb "$base.singbox.json" --slurpfile full "$base.singbox.full.json" \
+    '.singbox_profile==$sb[0] and .singbox_full==$full[0]' "$JSON_OUT" >/dev/null
+if [[ -n "${VT_TEST_SINGBOX:-}" ]]; then
+    "$VT_TEST_SINGBOX" check -c "$base.singbox.json"
+    "$VT_TEST_SINGBOX" check -c "$base.singbox.full.json"
+fi
+if [[ -n "${VT_TEST_TTC:-}" ]]; then
+    for f in "$base.tt.toml" "$base.tt.ru.toml"; do
+        "$VT_TEST_TTC" --config "$f" --export-deeplink > "$TMPD/tt-link"
+        grep -q '^tt://' "$TMPD/tt-link"
+    done
+fi
+printf 'validated %s bytes of client JSON\n' "$(stat -c %s "$JSON_OUT")"
+jq '.date="2000-01-01"' "$RU_ROUTES" > "$TMPD/old"
+mv "$TMPD/old" "$RU_ROUTES"
+load_ru_routes; [[ "$RU_READY" == 0 ]]
+write_client_files
+[[ ! -e "$base.awg.ru.conf" && ! -e "$base.singbox.full.json" && ! -e "$base.tt.ru.toml" && ! -e "$TMPD/ru-ip-list.json" ]]
+client_json bob tt://bob | jq -e '(.routing.ru_direct | not) and .amneziawg.config_ru==null and .singbox_full==null' >/dev/null
+CL_STATE=(disabled); CL_REASON=(manual)
+awg_plan; awg_save; load_awg; write_client_files
+[[ "$AWG_PEERS" == 1 && ! -e "$base.awg.conf" && ! -e "$base.tt.toml" && ! -e "$base.singbox.json" ]]
+client_json bob tt://bob | json_emit
+jq -e '.state=="disabled" and .hysteria2==null and .vless==null and .trusttunnel==null and .amneziawg==null' "$JSON_OUT" >/dev/null
+if grep -Eq 'bobpass|bobtt|tt://|22222222-' "$JSON_OUT" "$base.txt"; then exit 1; fi
+CL_NAMES=(); awg_plan; awg_save; load_awg; write_client_files
+[[ ! -e "$base.txt" ]]
+echo "Routing, client lifecycle and port selection passed"

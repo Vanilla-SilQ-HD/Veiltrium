@@ -124,6 +124,9 @@ if [[ "${MODE}" != "install" ]]; then
             else
                 status_json | jq -r '"\(.node_name) \(.server), \(.os); Veiltrium \(.script_version)",
                     (.services | to_entries[] | "  \(.key): \(.value)"),
+                    (if .amneziawg then "  AmneziaWG \(.amneziawg.version): UDP \(.amneziawg.port), MTU \(.amneziawg.mtu), active peers \(.amneziawg.active_peers), ready \(.amneziawg.ready)" else empty end),
+                    (if .routing.ru_direct then "  direct RU profiles: RIPEstat \(.routing.date)"
+                     elif .routing.requested then "  full tunnel: no current RU list" else "  full tunnel" end),
                     "  clients: main + \(.clients.added) added; reboot required: \(.reboot_required)",
                     "  load \(.resources.load.m1) \(.resources.load.m5) \(.resources.load.m15) (\(.resources.cpus) CPU); memory \(.resources.memory_mb.used)/\(.resources.memory_mb.total) MiB; disk / \(.resources.disk_mb.used)/\(.resources.disk_mb.total) MiB; up \((.uptime_seconds / 86400) | floor) d \(((.uptime_seconds % 86400) / 3600) | floor) h",
                     (if (.standby | length) > 0 then "  standby servers: \(.standby | join(", "))" else empty end),
@@ -149,12 +152,14 @@ if [[ "${MODE}" != "install" ]]; then
                     fi
                     if [[ "${MODE}" == "qr" ]]; then
                         [[ -z "${JSON_OUT}" ]] || die "--qr prints to the terminal only (no --json)."
+                        if client_is_disabled "${CLIENT_ARG}"; then die "Enable this client before exporting its QR code."; fi
                         qr_show "${CLIENT_TXT}"
                     elif [[ -n "${JSON_OUT}" ]]; then
                         client_json "${CLIENT_ARG}" "$(grep -m1 '^tt://' "${CLIENT_TXT}" 2>/dev/null || true)" \
                             "$(grep '^tt://' "${CLIENT_TXT}" 2>/dev/null | tail -n +2 || true)" | json_emit
                     else
-                        cat "${CLIENT_TXT}"
+                        if client_is_disabled "${CLIENT_ARG}"; then client_details "${CLIENT_ARG}" "" "${CLIENT_TXT}"
+                        else cat "${CLIENT_TXT}"; fi
                     fi ;;
                 add-client|remove-client|reset-client)
                     [[ "${CLIENT_ARG}" =~ ${CLIENT_RE} && "${CLIENT_ARG}" != "main" ]] \

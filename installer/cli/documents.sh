@@ -4,39 +4,41 @@
 # standby_links, standby_outbounds (outbounds + a urltest group) and a longer awg_group.
 # subscription_base64 (string) and singbox_profile (object) are null for a disabled client.
 client_json() {
-    local b="${TMPD}/export-client" sub_b64="" disabled=0
-    local config=/dev/null direct=/dev/null tt=/dev/null tt_ru=/dev/null ipfile=/dev/null
-    local -a extras=()
+    local b="${TMPD}/export-client" sub_b64
+    local config=/dev/null direct=/dev/null tt=/dev/null tt_ru=/dev/null ipfile=/dev/null split=/dev/null
     client_creds "$1"
+    if client_is_disabled "$1"; then
+        jq -n --arg name "$1" --arg created "${CC_CREATED}" --arg label "${LABEL}" --arg server "${HOST}" \
+            --argjson lim "$(client_limits_json "$1")" --argjson tr "$(traffic_client_json "$1")" '
+            {schema:"veiltrium-client/1", name:$name, main:false, created:$created, node_name:$label, server:$server,
+             hysteria2:null, vless:null, trusttunnel:null, subscription_base64:null, singbox_profile:null, traffic:$tr} + $lim'
+        return
+    fi
     # A single source for the CLI, the web panel and the downloaded profiles.
     # Large CIDR lists and private keys never go in the process argument list.
     profile_file "${b}.json" client_singbox_full_json "$1"
     profile_file "${b}.links" client_sub_links "$1"
-    if client_is_disabled "$1"; then
-        disabled=1
-    else
-        sub_b64="$(client_sub_b64 "$1")"
-        write_tunnel_profiles "${b}" "$1" "$2"
-        if (( AWG_ACTIVE )); then config="${b}.awg.conf"; fi
-        if [[ -s "${b}.tt.toml" ]]; then tt="${b}.tt.toml"; fi
-        if (( RU_READY )); then
-            profile_file "${b}.direct" singbox_routes < "${b}.json"
-            extras+=(--slurpfile split "${b}.direct")
-            if (( AWG_ACTIVE )); then
-                direct="${b}.awg.ru.conf"
-                profile_file "${b}.ips" amnezia_exclusions
-                ipfile="${b}.ips"
-            fi
-            if [[ -s "${b}.tt.ru.toml" ]]; then tt_ru="${b}.tt.ru.toml"; fi
+    sub_b64="$(client_sub_b64 "$1")"
+    write_tunnel_profiles "${b}" "$1" "$2"
+    if (( AWG_ACTIVE )); then config="${b}.awg.conf"; fi
+    if [[ -s "${b}.tt.toml" ]]; then tt="${b}.tt.toml"; fi
+    if (( RU_READY )); then
+        profile_file "${b}.direct" singbox_routes < "${b}.json"
+        split="${b}.direct"
+        if (( AWG_ACTIVE )); then
+            direct="${b}.awg.ru.conf"
+            profile_file "${b}.ips" amnezia_exclusions
+            ipfile="${b}.ips"
         fi
+        if [[ -s "${b}.tt.ru.toml" ]]; then tt_ru="${b}.tt.ru.toml"; fi
     fi
     jq -n --arg name "$1" --arg created "${CC_CREATED}" --arg label "${LABEL}" --arg server "${HOST}" \
-        --argjson disabled "${disabled}" --arg cert "${CERT_SHA}" --slurpfile full "${b}.json" \
+        --slurpfile direct "${split}" --arg cert "${CERT_SHA}" --slurpfile full "${b}.json" \
         --rawfile links "${b}.links" --rawfile tt <(printf '%s' "$2") --rawfile tt_sb <(printf '%s' "${3:-}") \
         --rawfile sub_b64 <(printf '%s' "${sub_b64}") --rawfile awg "${config}" --rawfile awg_ru "${direct}" \
         --rawfile ttc "${tt}" --rawfile ttc_ru "${tt_ru}" --slurpfile ips "${ipfile}" \
         --argjson routing "$(routing_json)" --argjson lim "$(client_limits_json "$1")" \
-        --argjson traffic "$(traffic_client_json "$1")" "${extras[@]}" '
+        --argjson traffic "$(traffic_client_json "$1")" '
         def lines: split("\n") | map(select(length > 0));
         def standbys($list; $links; $tag):
             if ($list|length) < 2 then {} else
@@ -47,7 +49,7 @@ client_json() {
         | ($ob | map(select(.type=="hysteria2"))) as $hy
         | ($ob | map(select(.type=="vless"))) as $v
         | ($links | lines) as $all
-        | ($ARGS.named.split[0] // null) as $split
+        | $direct[0] as $split
         | {schema: "veiltrium-client/1", name: $name, main: ($name == "main"),
            created: (if $created == "" then null else $created end), node_name: $label, server: $server}
          + (if ($hy | length) > 1 then {standby: ($hy[1:]|map(.server))} else {} end)
@@ -63,7 +65,7 @@ client_json() {
             + (if ($hy | length)>1 then {standby_links: ($tt_sb|lines)} else {} end)
             + (if $ttc!="" then {config:$ttc, config_ru:(if $ttc_ru!="" then $ttc_ru else null end)} else {} end)) end),
            subscription_base64: (if $sub_b64 == "" then null else $sub_b64 end),
-           singbox_profile: (if $disabled==1 then null else ($split // $full[0]) end),
+           singbox_profile: ($split // $full[0]),
            traffic: $traffic}
          + (if $split!=null then {singbox_full:$full[0]} else {} end)
          + (if $routing.requested then {routing:$routing} else {} end)

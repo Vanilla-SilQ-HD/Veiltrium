@@ -194,6 +194,7 @@ OLD_H="$C_H"; cp "$W/c4.json" "$W/old4.json"; OLD_TP="$C_TP"
 main0="$(creds "$MAIN")"
 awg0="$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)"
 inst --reset-client carol > "$W/reset.log" 2>&1 || { cat "$W/reset.log"; exit 1; }
+test "$awg0" != "$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)" || fail "AmneziaWG key unchanged after reset"
 grep -F 'Client carol reset' "$W/reset.log" > /dev/null
 load_carol
 [ "$C_H" != "$OLD_H" ] || fail "the Hysteria link did not change"
@@ -225,7 +226,6 @@ sudo bash ./veiltrium.sh --list-clients --json - 2>/dev/null | jq -e '.clients[]
     | .limit == 5000000000 and .reset == "monthly" and .state == "active"'
 inst --set-client carol --limit none --reset none > "$W/set2.log" 2>&1 || { cat "$W/set2.log"; exit 1; }
 test "$ids0" = "$(ids)"
-test "$awg0" != "$(sudo sha256sum /root/veiltrium/clients/carol.awg.conf)" || fail "AmneziaWG key unchanged after reset"
 # a quota: counting starts when the limit is set; the traffic below passes it
 inst --set-client carol --limit 1M > "$W/set3.log" 2>&1 || { cat "$W/set3.log"; exit 1; }
 state_is carol active ""
@@ -244,7 +244,7 @@ sudo test ! -e /root/veiltrium/clients/carol.awg.conf
 sudo test ! -e /root/veiltrium/clients/carol.awg.ru.conf
 sudo test ! -e /root/veiltrium/clients/carol.tt.toml
 sudo jq -e '.peers.carol == null' /etc/veiltrium/awg-server.json >/dev/null
-inst --show-client carol --json - | jq -e '.amneziawg == null and .trusttunnel.config == null and .singbox_profile == null' >/dev/null
+inst --show-client carol --json - | jq -e '.amneziawg == null and .trusttunnel == null and .hysteria2 == null and .vless == null and .singbox_profile == null' >/dev/null
 if sudo grep -F 'carol' /etc/hysteria/config.yaml /usr/local/etc/xray/config.json /etc/trusttunnel/credentials.toml; then
     fail "the disabled client is still in a config"
 fi
@@ -331,7 +331,7 @@ inst --set-client carol --limit none > "$W/receipt-unlimit.log" 2>&1 || { cat "$
 sudo bash ./veiltrium.sh --standby-status --json - 2>/dev/null | jq -e '.servers[0].state == "matching"' > /dev/null
 for f in "$MAIN" "$CF"; do
     sudo grep -c '^hysteria2://.*@203.0.113.5:443/' "$f" | grep -x 1 > /dev/null
-    sudo grep -c '^vless://.*@203.0.113.6:443' "$f" | grep -x 1 > /dev/null
+    sudo grep -c "^vless://.*@203.0.113.6:${VT_TEST_REALITY_PORT:-443}[?]" "$f" | grep -x 1 > /dev/null
     test "$(sudo grep -c '^tt://' "$f")" = 3
 done
 sudo bash ./veiltrium.sh --show-client main --json - 2>/dev/null > "$W/main.json"
@@ -469,12 +469,15 @@ if inst --uninstall < /dev/null > "$W/un0.log" 2>&1; then fail "--uninstall ran 
 systemctl is-active hysteria-server xray trusttunnel
 instenv VT_YES=uninstall --uninstall > "$W/un.log" 2>&1 || { cat "$W/un.log"; exit 1; }
 tail -n 20 "$W/un.log"
-for u in hysteria-server xray trusttunnel veiltrium-panel veiltrium-helper veiltrium-recover veiltrium-scanner-block \
+for u in hysteria-server xray trusttunnel veiltrium-awg veiltrium-panel veiltrium-helper veiltrium-recover veiltrium-scanner-block \
          veiltrium-russia-check veiltrium-watch veiltrium-traffic; do
     test -z "$(systemctl list-unit-files "$u*" --no-legend 2>/dev/null)" || fail "the unit $u is still installed"
     if systemctl is-active --quiet "$u" 2>/dev/null; then fail "$u is still running"; fi
 done
-test -z "$(sudo ss -Htulpn 'sport = :443 or sport = :8443 or sport = :2096')" || fail "a port is still open"
+test -z "$(sudo ss -Hulpn 'sport = :443 or sport = :8443')" || fail "a UDP port is still open"
+test -z "$(sudo ss -Htlpn "sport = :${VT_TEST_REALITY_PORT:-443} or sport = :8443 or sport = :2096")" || fail "a TCP port is still open"
+sudo test ! -e /sys/class/net/vtawg0
+sudo test ! -e /usr/local/lib/veiltrium/veiltrium-node
 if sudo nft list table inet veiltrium > /dev/null 2>&1; then fail "the firewall table is still loaded"; fi
 sudo nft -c -f /etc/nftables.conf
 if sudo grep -F veiltrium /etc/nftables.conf; then fail "/etc/nftables.conf still names veiltrium"; fi

@@ -1276,6 +1276,10 @@ for t in "${D}"/*/; do
     t="${t%/}"; name="${t##*/}"
     [[ -f "${t}/pending" ]] || continue
     [[ -z "${only}" || "${only}" == "${name}" ]] || continue
+    if [[ "${name}" == amneziawg && -f "${t}/disable" && "${mode}" != --boot ]]; then
+        # The installed executable must still be present for ExecStopPost.
+        systemctl disable --now veiltrium-awg.service >/dev/null 2>&1
+    fi
     n=0; failed=0
     while IFS= read -r path; do
         n=$((n + 1))
@@ -1312,9 +1316,15 @@ for t in "${D}"/*/; do
             systemctl --no-block stop "${svc}" >/dev/null 2>&1
         elif [[ "${mode}" != --boot ]]; then
             systemctl reset-failed "${svc}" >/dev/null 2>&1
-            systemctl restart "${svc}" >/dev/null 2>&1
+            if [[ "${svc}" == nftables.service ]] && systemctl is-active --quiet nftables.service; then
+                # Restarting nftables would also stop its dependent tunnel.
+                systemctl reload nftables.service >/dev/null 2>&1 || failed=1
+            else
+                systemctl restart "${svc}" >/dev/null 2>&1
+            fi
         fi
     done < "${t}/services"
+    if (( failed )); then continue; fi
     rm -f "${t}/pending"
     sync
     logger -t veiltrium-recover "restored the previous ${name} settings after an interrupted change" 2>/dev/null
@@ -2146,7 +2156,7 @@ client_sub_b64() {
     printf '%s' "$(client_sub_links "$1")" | base64 -w0
 }
 
-# A complete sing-box profile (phones: TUN inbound) of client $1 as JSON (sing-box 1.12+):
+# A complete sing-box profile (phones: TUN inbound) of client $1 as JSON:
 # the Hysteria 2 and VLESS Reality outbounds with the standby ones, a urltest group "auto",
 # a selector "proxy" (default auto), DNS over HTTPS through the proxy, sniffing and DNS hijack.
 client_singbox_profile_json() {
@@ -2172,7 +2182,7 @@ client_singbox_full_json() {
         . as $ob | $ARGS.positional as $tags |
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
-         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true, stack: "mixed"}],
+         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true}],
          outbounds: ($ob + [
            {type: "urltest", tag: "auto", outbounds: $tags, url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50},
            {type: "selector", tag: "proxy", outbounds: (["auto"] + $tags), default: "auto"},
@@ -2231,7 +2241,7 @@ phones_section_text() {
 ${num}) Phones and apps
 ${files}
    - Apps built on sing-box (Hiddify, NekoBox, Karing, sing-box SFA/SFI): import the sing-box
-     profile (sing-box 1.12 or newer); the Hysteria certificate pin is checked there.
+     profile with a current core that supports Reality. The Hysteria certificate pin is checked there.
    - Apps built on Xray (v2rayNG, v2rayN, Happ): paste the subscription (base64) or the links.
      Hysteria 2 support and its certificate pin vary by app: prefer VLESS Reality there.
    - Keenetic router (AWG Manager): VLESS and TrustTunnel by link; Hysteria only as the
@@ -2247,11 +2257,13 @@ EOF
 # $1 = client ("main" or an added one), $2 = its tt:// link ("" = none), $3 = its file.
 client_details() {
     local name="$1" tt="$2" file="$3" hy_user hy_pass uuid auth jauth reality_text="" tt_text="" foot
-    local hy2_obj vless_obj awg_entries hy2_sb_links="" vless_sb_links="" tt_sb_links="" awg_end="" i l dis_text=""
+    local hy2_obj vless_obj awg_entries hy2_sb_links="" vless_sb_links="" tt_sb_links="" awg_end="" i l
     local phones_text
     i="$(client_index "${name}")"
     if [[ -n "${i}" && "${CL_STATE[i]:-}" == "disabled" ]]; then
-        dis_text="$(client_disabled_line "${name}" "${CL_REASON[i]}")"$'\n'
+        client_disabled_line "${name}" "${CL_REASON[i]}"
+        printf '\nThis client is disabled. Enable it before exporting connection details.\n'
+        return 0
     fi
     client_creds "${name}"
     hy_user="${CC_USER}"; hy_pass="${CC_PASS}"; uuid="${CC_UUID}"; auth="${CC_AUTH}"
@@ -2334,7 +2346,7 @@ EOF
     fi
     phones_text="$(phones_section_text "${file%.txt}" "${name}" "$2")"
     cat <<EOF
-${dis_text}Veiltrium connection details: node ${LABEL}, client ${name} ($(date '+%Y-%m-%d %H:%M %Z'))
+Veiltrium connection details: node ${LABEL}, client ${name} ($(date '+%Y-%m-%d %H:%M %Z'))
 Keep this secret: the links and configs contain passwords and keys.
 
 Server:   ${HOST}
@@ -2392,7 +2404,7 @@ tt_standby_links() {
 # ${CLIENT_FILES_DIR}) and removes the files of clients that no longer exist.
 # TT_URL = the main client's tt:// link ("" = no TrustTunnel).
 write_client_files() {
-    local i f n tt l
+    local i f n tt
     install -d -m 700 "${VT_ROOT_DIR}"
     install -m 600 /dev/null "${CLIENT_FILE}.new"
     tt_standby_links "${T_USER}" "${TT_URL}"
@@ -2408,14 +2420,7 @@ write_client_files() {
     for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
         tt=""
         f="${CLIENT_FILES_DIR}/${CL_NAMES[i]}.txt"
-        if [[ "${CL_STATE[i]:-}" == "disabled" ]]; then
-            # not in the TrustTunnel credentials: the endpoint cannot build its link; keep the old ones
-            tt="$(grep -m1 '^tt://' "${f}" 2>/dev/null || true)"
-            TT_STANDBY_LINKS=()
-            if [[ -n "${tt}" ]]; then
-                while IFS= read -r l; do TT_STANDBY_LINKS+=("${l}"); done < <(grep '^tt://' "${f}" | tail -n +2 || true)
-            fi
-        else
+        if [[ "${CL_STATE[i]:-}" != "disabled" ]]; then
             if [[ -n "${TT_URL}" ]]; then
                 tt="$(tt_export_link "${CL_NAMES[i]}")"
                 if [[ -z "${tt}" ]]; then tt="$(grep -m1 '^tt://' "${f}" 2>/dev/null || true)"; fi
@@ -2656,7 +2661,18 @@ standby_verify() {
 # ---- Machine interface (--json -: JSON on stdout, for the panel) ------------
 # With "--json -" the human output goes to stderr and the JSON document to fd 8 (stdout).
 json_emit() {
-    if [[ "${JSON_OUT}" == "-" ]]; then cat >&8; else cat > "${JSON_OUT}"; fi
+    local tmp
+    if [[ "${JSON_OUT}" == "-" ]]; then
+        cat >&8
+    elif [[ "${MODE:-}" == show-client && "${JSON_OUT}" != /dev/null ]]; then
+        tmp="$(mktemp -- "${JSON_OUT}.XXXXXXXX")" || die "Cannot create a private client document."
+        if ! cat > "${tmp}" || ! jq -e 'type == "object"' "${tmp}" >/dev/null || ! mv -fT -- "${tmp}" "${JSON_OUT}"; then
+            rm -f -- "${tmp}"
+            die "Cannot write the client document."
+        fi
+    else
+        cat > "${JSON_OUT}"
+    fi
 }
 
 # Machine-readable progress of a client change (VEILTRIUM_PROGRESS=1), on stderr.
@@ -2955,39 +2971,41 @@ traffic_endpoints_check() {
 # standby_links, standby_outbounds (outbounds + a urltest group) and a longer awg_group.
 # subscription_base64 (string) and singbox_profile (object) are null for a disabled client.
 client_json() {
-    local b="${TMPD}/export-client" sub_b64="" disabled=0
-    local config=/dev/null direct=/dev/null tt=/dev/null tt_ru=/dev/null ipfile=/dev/null
-    local -a extras=()
+    local b="${TMPD}/export-client" sub_b64
+    local config=/dev/null direct=/dev/null tt=/dev/null tt_ru=/dev/null ipfile=/dev/null split=/dev/null
     client_creds "$1"
+    if client_is_disabled "$1"; then
+        jq -n --arg name "$1" --arg created "${CC_CREATED}" --arg label "${LABEL}" --arg server "${HOST}" \
+            --argjson lim "$(client_limits_json "$1")" --argjson tr "$(traffic_client_json "$1")" '
+            {schema:"veiltrium-client/1", name:$name, main:false, created:$created, node_name:$label, server:$server,
+             hysteria2:null, vless:null, trusttunnel:null, subscription_base64:null, singbox_profile:null, traffic:$tr} + $lim'
+        return
+    fi
     # A single source for the CLI, the web panel and the downloaded profiles.
     # Large CIDR lists and private keys never go in the process argument list.
     profile_file "${b}.json" client_singbox_full_json "$1"
     profile_file "${b}.links" client_sub_links "$1"
-    if client_is_disabled "$1"; then
-        disabled=1
-    else
-        sub_b64="$(client_sub_b64 "$1")"
-        write_tunnel_profiles "${b}" "$1" "$2"
-        if (( AWG_ACTIVE )); then config="${b}.awg.conf"; fi
-        if [[ -s "${b}.tt.toml" ]]; then tt="${b}.tt.toml"; fi
-        if (( RU_READY )); then
-            profile_file "${b}.direct" singbox_routes < "${b}.json"
-            extras+=(--slurpfile split "${b}.direct")
-            if (( AWG_ACTIVE )); then
-                direct="${b}.awg.ru.conf"
-                profile_file "${b}.ips" amnezia_exclusions
-                ipfile="${b}.ips"
-            fi
-            if [[ -s "${b}.tt.ru.toml" ]]; then tt_ru="${b}.tt.ru.toml"; fi
+    sub_b64="$(client_sub_b64 "$1")"
+    write_tunnel_profiles "${b}" "$1" "$2"
+    if (( AWG_ACTIVE )); then config="${b}.awg.conf"; fi
+    if [[ -s "${b}.tt.toml" ]]; then tt="${b}.tt.toml"; fi
+    if (( RU_READY )); then
+        profile_file "${b}.direct" singbox_routes < "${b}.json"
+        split="${b}.direct"
+        if (( AWG_ACTIVE )); then
+            direct="${b}.awg.ru.conf"
+            profile_file "${b}.ips" amnezia_exclusions
+            ipfile="${b}.ips"
         fi
+        if [[ -s "${b}.tt.ru.toml" ]]; then tt_ru="${b}.tt.ru.toml"; fi
     fi
     jq -n --arg name "$1" --arg created "${CC_CREATED}" --arg label "${LABEL}" --arg server "${HOST}" \
-        --argjson disabled "${disabled}" --arg cert "${CERT_SHA}" --slurpfile full "${b}.json" \
+        --slurpfile direct "${split}" --arg cert "${CERT_SHA}" --slurpfile full "${b}.json" \
         --rawfile links "${b}.links" --rawfile tt <(printf '%s' "$2") --rawfile tt_sb <(printf '%s' "${3:-}") \
         --rawfile sub_b64 <(printf '%s' "${sub_b64}") --rawfile awg "${config}" --rawfile awg_ru "${direct}" \
         --rawfile ttc "${tt}" --rawfile ttc_ru "${tt_ru}" --slurpfile ips "${ipfile}" \
         --argjson routing "$(routing_json)" --argjson lim "$(client_limits_json "$1")" \
-        --argjson traffic "$(traffic_client_json "$1")" "${extras[@]}" '
+        --argjson traffic "$(traffic_client_json "$1")" '
         def lines: split("\n") | map(select(length > 0));
         def standbys($list; $links; $tag):
             if ($list|length) < 2 then {} else
@@ -2998,7 +3016,7 @@ client_json() {
         | ($ob | map(select(.type=="hysteria2"))) as $hy
         | ($ob | map(select(.type=="vless"))) as $v
         | ($links | lines) as $all
-        | ($ARGS.named.split[0] // null) as $split
+        | $direct[0] as $split
         | {schema: "veiltrium-client/1", name: $name, main: ($name == "main"),
            created: (if $created == "" then null else $created end), node_name: $label, server: $server}
          + (if ($hy | length) > 1 then {standby: ($hy[1:]|map(.server))} else {} end)
@@ -3014,7 +3032,7 @@ client_json() {
             + (if ($hy | length)>1 then {standby_links: ($tt_sb|lines)} else {} end)
             + (if $ttc!="" then {config:$ttc, config_ru:(if $ttc_ru!="" then $ttc_ru else null end)} else {} end)) end),
            subscription_base64: (if $sub_b64 == "" then null else $sub_b64 end),
-           singbox_profile: (if $disabled==1 then null else ($split // $full[0]) end),
+           singbox_profile: ($split // $full[0]),
            traffic: $traffic}
          + (if $split!=null then {singbox_full:$full[0]} else {} end)
          + (if $routing.requested then {routing:$routing} else {} end)
@@ -5076,11 +5094,11 @@ prepare_node() {
 
 # Only strictly validated network fields may enter the firewall template.
 load_awg() {
-    local file="${1:-${AWG_STATE}}" data
+    local data
     AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
     AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
-    if [[ ! -e "${file}" ]]; then return 0; fi
-    data="$("${NODE_TOOL:-${NODE_BIN}}" info "${file}")" || die "Cannot validate the saved AmneziaWG settings."
+    if [[ ! -e "${AWG_STATE}" ]]; then return 0; fi
+    data="$("${NODE_TOOL:-${NODE_BIN}}" info "${AWG_STATE}")" || die "Cannot validate the saved AmneziaWG settings."
     if [[ "$(jq -r '.enabled' <<<"${data}")" != true ]]; then return 0; fi
     read -r AWG_LISTEN AWG_LINK_MTU AWG_IPV4 AWG_IPV6 AWG_PEERS AWG_DEV AWG_DEV6 \
         < <(jq -r '[.network.port,.network.mtu,.network.ipv4,.network.ipv6,.active,.network.uplink,(.network.uplink6 // "")] | @tsv' <<<"${data}")
@@ -5902,6 +5920,9 @@ if [[ "${MODE}" != "install" ]]; then
             else
                 status_json | jq -r '"\(.node_name) \(.server), \(.os); Veiltrium \(.script_version)",
                     (.services | to_entries[] | "  \(.key): \(.value)"),
+                    (if .amneziawg then "  AmneziaWG \(.amneziawg.version): UDP \(.amneziawg.port), MTU \(.amneziawg.mtu), active peers \(.amneziawg.active_peers), ready \(.amneziawg.ready)" else empty end),
+                    (if .routing.ru_direct then "  direct RU profiles: RIPEstat \(.routing.date)"
+                     elif .routing.requested then "  full tunnel: no current RU list" else "  full tunnel" end),
                     "  clients: main + \(.clients.added) added; reboot required: \(.reboot_required)",
                     "  load \(.resources.load.m1) \(.resources.load.m5) \(.resources.load.m15) (\(.resources.cpus) CPU); memory \(.resources.memory_mb.used)/\(.resources.memory_mb.total) MiB; disk / \(.resources.disk_mb.used)/\(.resources.disk_mb.total) MiB; up \((.uptime_seconds / 86400) | floor) d \(((.uptime_seconds % 86400) / 3600) | floor) h",
                     (if (.standby | length) > 0 then "  standby servers: \(.standby | join(", "))" else empty end),
@@ -5927,12 +5948,14 @@ if [[ "${MODE}" != "install" ]]; then
                     fi
                     if [[ "${MODE}" == "qr" ]]; then
                         [[ -z "${JSON_OUT}" ]] || die "--qr prints to the terminal only (no --json)."
+                        if client_is_disabled "${CLIENT_ARG}"; then die "Enable this client before exporting its QR code."; fi
                         qr_show "${CLIENT_TXT}"
                     elif [[ -n "${JSON_OUT}" ]]; then
                         client_json "${CLIENT_ARG}" "$(grep -m1 '^tt://' "${CLIENT_TXT}" 2>/dev/null || true)" \
                             "$(grep '^tt://' "${CLIENT_TXT}" 2>/dev/null | tail -n +2 || true)" | json_emit
                     else
-                        cat "${CLIENT_TXT}"
+                        if client_is_disabled "${CLIENT_ARG}"; then client_details "${CLIENT_ARG}" "" "${CLIENT_TXT}"
+                        else cat "${CLIENT_TXT}"; fi
                     fi ;;
                 add-client|remove-client|reset-client)
                     [[ "${CLIENT_ARG}" =~ ${CLIENT_RE} && "${CLIENT_ARG}" != "main" ]] \
@@ -6247,7 +6270,7 @@ export NEEDRESTART_MODE="${NEEDRESTART_MODE:-a}"
 install -d -m 755 /etc/needrestart/conf.d
 cat > /etc/needrestart/conf.d/50-veiltrium.conf <<'EOF'
 # veiltrium: do not restart the proxies automatically (clients would drop)
-$nrconf{override_rc}->{qr(^(hysteria-server|xray|trusttunnel)\.service$)} = 0;
+$nrconf{override_rc}->{qr(^(hysteria-server|xray|trusttunnel|veiltrium-awg)\.service$)} = 0;
 EOF
 audit_setup
 APT_GET=(apt-get -q -o DPkg::Lock::Timeout=900

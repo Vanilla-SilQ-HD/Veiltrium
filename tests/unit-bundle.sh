@@ -63,8 +63,8 @@ for list in "" 203.0.113.5,198.51.100.9; do
         "$(( 2 * (n + 1) )) urltest 3m 50 https://www.gstatic.com/generate_204" "[${tag}] main: urltest covers all outbounds"
     check "$(jq -r '.outbounds[] | select(.tag == "proxy") | .type + " " + .default + " " + .outbounds[0] + " " + (.outbounds | length | tostring)' <<<"${p}")" \
         "selector auto auto $(( 2 * (n + 1) + 1 ))" "[${tag}] main: selector proxy, default auto"
-    check "$(jq -r '.inbounds[0] | .type + " " + (.auto_route | tostring) + " " + (.strict_route | tostring) + " " + .address[0] + " " + .stack' <<<"${p}")" \
-        "tun true true 172.19.0.1/30 mixed" "[${tag}] main: tun inbound"
+    check "$(jq -r '.inbounds[0] | .type + " " + (.auto_route | tostring) + " " + (.strict_route | tostring) + " " + .address[0]' <<<"${p}")" \
+        "tun true true 172.19.0.1/30" "[${tag}] main: tun inbound"
     check "$(jq -r '.route.final + " " + (.route.auto_detect_interface | tostring) + " " + (.route.rules | map(.action // .outbound) | join(","))' <<<"${p}")" \
         "proxy true sniff,hijack-dns,direct" "[${tag}] main: route"
     check "$(jq -r '.dns.servers[0] | .type + " " + .detour' <<<"${p}")" "https proxy" "[${tag}] main: DNS through the proxy"

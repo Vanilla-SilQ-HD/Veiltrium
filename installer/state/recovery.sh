@@ -33,6 +33,10 @@ for t in "${D}"/*/; do
     t="${t%/}"; name="${t##*/}"
     [[ -f "${t}/pending" ]] || continue
     [[ -z "${only}" || "${only}" == "${name}" ]] || continue
+    if [[ "${name}" == amneziawg && -f "${t}/disable" && "${mode}" != --boot ]]; then
+        # The installed executable must still be present for ExecStopPost.
+        systemctl disable --now veiltrium-awg.service >/dev/null 2>&1
+    fi
     n=0; failed=0
     while IFS= read -r path; do
         n=$((n + 1))
@@ -69,9 +73,15 @@ for t in "${D}"/*/; do
             systemctl --no-block stop "${svc}" >/dev/null 2>&1
         elif [[ "${mode}" != --boot ]]; then
             systemctl reset-failed "${svc}" >/dev/null 2>&1
-            systemctl restart "${svc}" >/dev/null 2>&1
+            if [[ "${svc}" == nftables.service ]] && systemctl is-active --quiet nftables.service; then
+                # Restarting nftables would also stop its dependent tunnel.
+                systemctl reload nftables.service >/dev/null 2>&1 || failed=1
+            else
+                systemctl restart "${svc}" >/dev/null 2>&1
+            fi
         fi
     done < "${t}/services"
+    if (( failed )); then continue; fi
     rm -f "${t}/pending"
     sync
     logger -t veiltrium-recover "restored the previous ${name} settings after an interrupted change" 2>/dev/null

@@ -57,9 +57,10 @@ for (const [lang, t] of Object.entries({ en, ru })) {
     });
 
     test('disabled client cannot proceed through the connection guide', async ({ page }) => {
-      await page.route('**/api/clients/alice', route => route.fulfill({ json: client('alice', true) }));
+      await page.route('**/api/clients/alice', route => route.fulfill({ json: { ...client('alice', true), hysteria2: null, trusttunnel: null, vless: null, amneziawg: null } }));
       await page.getByRole('button').filter({ hasText: 'alice' }).click();
       await expect(wizard(page)).toContainText(t['cl.imp.disabled']);
+      await expect(page.getByText(t['setup.advanced'], { exact: true })).toHaveCount(0);
       await expect(wizard(page).getByRole('combobox')).toHaveCount(0);
       await expect(wizard(page).getByRole('button', { name: t['setup.next'], exact: true })).toHaveCount(0);
     });

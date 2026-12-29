@@ -38,11 +38,11 @@ prepare_node() {
 
 # Only strictly validated network fields may enter the firewall template.
 load_awg() {
-    local file="${1:-${AWG_STATE}}" data
+    local data
     AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
     AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
-    if [[ ! -e "${file}" ]]; then return 0; fi
-    data="$("${NODE_TOOL:-${NODE_BIN}}" info "${file}")" || die "Cannot validate the saved AmneziaWG settings."
+    if [[ ! -e "${AWG_STATE}" ]]; then return 0; fi
+    data="$("${NODE_TOOL:-${NODE_BIN}}" info "${AWG_STATE}")" || die "Cannot validate the saved AmneziaWG settings."
     if [[ "$(jq -r '.enabled' <<<"${data}")" != true ]]; then return 0; fi
     read -r AWG_LISTEN AWG_LINK_MTU AWG_IPV4 AWG_IPV6 AWG_PEERS AWG_DEV AWG_DEV6 \
         < <(jq -r '[.network.port,.network.mtu,.network.ipv4,.network.ipv6,.active,.network.uplink,(.network.uplink6 // "")] | @tsv' <<<"${data}")

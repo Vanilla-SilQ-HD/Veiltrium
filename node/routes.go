@@ -112,7 +112,7 @@ func buildRoutes(set *netipx.IPSet, stamp time.Time) (routing, error) {
 		allowed = append(allowed, p.String())
 	}
 	result := routing{Date: stamp.Format(time.DateOnly), Direct: direct, Allowed: strings.Join(allowed, ", "),
-		Domains: []string{"ru", "su", "xn--p1ai", "xn--80adxhks"}}
+		Domains: []string{"ru", "xn--p1ai", "xn--80adxhks"}}
 	if len(result.Allowed) > 1200000 {
 		return routing{}, errRoutes
 	}

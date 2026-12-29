@@ -85,7 +85,7 @@ test "$(t reality .route)" = verified
 sudo ip netns exec ext ip rule del pref 100
 
 # 4) a local redirect of the test traffic: no packets from the test client reach the WAN
-sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport 443 -j REDIRECT --to-ports 9
+sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport "${VT_TEST_REALITY_PORT:-443}" -j REDIRECT --to-ports 9
 probe --reality --wan veth-e
 test "$(t reality .route)" = route_unverified
 test "$(t reality .status)" = fail
@@ -94,7 +94,7 @@ sudo ip netns exec ext iptables -t nat -F OUTPUT
 #     evidence: only packets from the test client's own sockets count
 sudo ip netns exec ext setpriv --reuid=65534 --regid=65534 --clear-groups sh -c 'while :; do curl -sk -o /dev/null --max-time 2 https://192.0.2.1/; sleep 0.2; done' &
 NOISE=$!
-sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport 443 -m owner --uid-owner 0 -j REDIRECT --to-ports 9
+sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport "${VT_TEST_REALITY_PORT:-443}" -m owner --uid-owner 0 -j REDIRECT --to-ports 9
 probe --reality --wan veth-e
 sudo kill "$NOISE" || true; sudo pkill -f "while :; do curl" || true
 sudo ip netns exec ext iptables -t nat -F OUTPUT
@@ -251,7 +251,7 @@ imp "$W/t4.json"; test "$IRC" = 1; grep -F 'unsigned run(s)' "$W/imp.log" >/dev/
 # signed with the right key but 40 days old (the HMAC here comes from OpenSSL: it must agree)
 KEY="$(sudo sed -n 's/^PROBE_KEY=//p' /etc/veiltrium/probe.env)"
 OLD_TS="$(( $(date +%s) - 40 * 86400 ))"
-REC="v2|${OLD_TS}|00000000000000aa|192.0.2.1|veth-e|reality|${SITE}|443|verified|ok|2/2|50|300000|"
+REC="v2|${OLD_TS}|00000000000000aa|192.0.2.1|veth-e|reality|${SITE}|${VT_TEST_REALITY_PORT:-443}|verified|ok|2/2|50|300000|"
 HDR="v2run|${OLD_TS}|00000000000000aa|192.0.2.1|veth-e|1|$(printf '%s\n' "$REC" | sha256sum | cut -c1-64)"
 hm() { printf '%s' "$1" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:${KEY}" | awk '{print $NF}'; }
 jq -n --arg r "$REC" --arg m "$(hm "$REC")" --arg h "$HDR" --arg hm "$(hm "$HDR")" \

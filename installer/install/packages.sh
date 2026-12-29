@@ -7,7 +7,7 @@ export NEEDRESTART_MODE="${NEEDRESTART_MODE:-a}"
 install -d -m 755 /etc/needrestart/conf.d
 cat > /etc/needrestart/conf.d/50-veiltrium.conf <<'EOF'
 # veiltrium: do not restart the proxies automatically (clients would drop)
-$nrconf{override_rc}->{qr(^(hysteria-server|xray|trusttunnel)\.service$)} = 0;
+$nrconf{override_rc}->{qr(^(hysteria-server|xray|trusttunnel|veiltrium-awg)\.service$)} = 0;
 EOF
 audit_setup
 APT_GET=(apt-get -q -o DPkg::Lock::Timeout=900

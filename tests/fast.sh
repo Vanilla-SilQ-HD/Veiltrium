@@ -89,6 +89,7 @@ if have jq && have openssl; then
     run bash tests/unit-traffic.sh
     run bash tests/unit-limits.sh
     run bash tests/unit-bundle.sh
+    if have go; then run bash tests/unit-routing.sh; fi
 else
     SKIPPED+=("unit tests (need jq and openssl)")
 fi

@@ -96,7 +96,7 @@ jq -e '.schema == "veiltrium-russia/1"' "$W/body"
 sudo cat /root/veiltrium/panel.txt > "$W/panel.txt"
 ADMIN="$(sudo awk -F= '$1=="R_ADMIN_UUID"{print $2}' /usr/local/etc/xray/reality.env)"
 [[ "$ADMIN" =~ ^[0-9a-f-]{36}$ ]]
-grep -E "^  vless://${ADMIN}@[0-9.]+:443\?.*#Veiltrium.*-panel$" "$W/panel.txt" >/dev/null
+grep -E "^  vless://${ADMIN}@[0-9.]+:${VT_TEST_REALITY_PORT:-443}\?.*#Veiltrium.*-panel$" "$W/panel.txt" >/dev/null
 SRV="$(sed -n 's#^.*open in the browser:  http://\([0-9.]*\):'"$P"'/$#\1#p' "$W/panel.txt" | tail -n 1)"
 [[ -n "$SRV" && "$SRV" != 127.0.0.1 ]]
 sudo jq -e --arg a "$ADMIN" '(.inbounds[0].settings.clients[-1] == {id: $a, flow: "xtls-rprx-vision", email: "@panel"})
@@ -112,7 +112,7 @@ xray_client() {   # $1 = UUID, $2 = SOCKS port: a client like the one in an app,
     sni="$(sudo awk -F= '$1=="R_SITE"{print $2}' /usr/local/etc/xray/reality.env)"
     cat > "$W/x-$2.json" <<EOF
 {"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":$2,"protocol":"socks"}],
- "outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.1","port":443,
+ "outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.1","port":${VT_TEST_REALITY_PORT:-443},
    "users":[{"id":"$1","encryption":"none","flow":"xtls-rprx-vision"}]}]},
    "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"$sni",
    "fingerprint":"chrome","publicKey":"$pub","shortId":"$sid"}}}]}
