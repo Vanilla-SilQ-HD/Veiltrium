@@ -806,7 +806,14 @@ jobs:
         run: |
           git cat-file -e "${FROM}^{commit}" || { echo "::error::upgrade_from ${FROM} is not in this repository"; exit 1; }
           git show "${FROM}:veiltrium.sh" > /tmp/old.sh 2>/dev/null || git show "${FROM}:hy2-secure-install.sh" > /tmp/old.sh
-          sudo env NEEDRESTART_SUSPEND=1 HY2_AUTO_REBOOT=0 VT_AUTO_REBOOT=0 bash /tmp/old.sh
+          # That release predates automatic port selection. Some hosted images
+          # already have a process on 443/TCP. Keep it running throughout the upgrade.
+          port=443
+          if [[ -n "$(sudo ss -Htl 'sport = :443')" ]]; then
+            port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0",0)); print(s.getsockname()[1])')"
+          fi
+          echo "VT_TEST_REALITY_PORT=$port" >> "$GITHUB_ENV"
+          sudo env NEEDRESTART_SUSPEND=1 HY2_AUTO_REBOOT=0 VT_AUTO_REBOOT=0 REALITY_PORT="$port" bash /tmp/old.sh
           # a client of the old version must survive the move too
           sudo env NEEDRESTART_SUSPEND=1 bash /tmp/old.sh --add-client anna > /tmp/old-add.log 2>&1 || { cat /tmp/old-add.log; exit 1; }
 
@@ -881,7 +888,7 @@ jobs:
           sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/up.log 2>&1 || { tail -60 /tmp/up.log; exit 1; }
           grep -F 'moving it to the Veiltrium names' /tmp/up.log >/dev/null || { echo "the move did not run"; tail -60 /tmp/up.log; exit 1; }
           if sudo grep -F 'ERROR:' /var/log/veiltrium-install.log; then exit 1; fi
-          # the same secrets and links (the node name file only gains the GLOBALPING setting)
+          # The same credentials and links must survive the move.
           [ "$keys0" = "$(keyview)" ] || { echo "keys or configs changed:"; diff <(echo "$keys0") <(keyview) | sed -E 's/[0-9a-f]{20,}/<secret>/g'; exit 1; }
           # the one expected restart of the move: the new config has its statistics endpoints
           sudo grep -E '^H_STATS_PORT=' /etc/hysteria/node.env >/dev/null
@@ -915,6 +922,12 @@ jobs:
           # (GLOBALPING=0: a CI runner is never reachable from Russia, which --diagnose rightly reports as a failure)
           sudo env GLOBALPING=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --diagnose > /tmp/diag.log 2>&1 || { cat /tmp/diag.log; exit 1; }
           sudo bash ./veiltrium.sh --list-clients --json - | jq -e '.clients | map(.name) == ["main", "anna"]'
+          # A legacy node stays on its existing protocols, endpoint and routing policy.
+          sudo bash ./veiltrium.sh --status --json - | jq -e --argjson port "$VT_TEST_REALITY_PORT" '
+            .reality.port == $port and .amneziawg == null and .routing.requested == false and .routing.ru_direct == false'
+          sudo test ! -e /etc/veiltrium/amneziawg.json
+          sudo test ! -e /etc/systemd/system/veiltrium-awg.service
+          sudo test ! -e /root/veiltrium/client.awg.conf
           # a second run changes nothing and restarts nothing
           ALL="$KEYS /etc/hysteria/config.yaml /etc/trusttunnel/vpn.toml /etc/trusttunnel/hosts.toml
             /etc/systemd/system/hysteria-server.service /etc/systemd/system/xray.service /etc/systemd/system/trusttunnel.service
