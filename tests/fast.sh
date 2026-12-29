@@ -19,6 +19,7 @@ run() {
     fi
 }
 
+if have python3; then run python3 tools/build-installer.py --check; fi
 for f in veiltrium.sh tests/*.sh; do run bash -n "${f}"; done
 if have shellcheck && [[ "${SKIP_SHELLCHECK:-0}" != 1 ]]; then
     run shellcheck -S warning veiltrium.sh

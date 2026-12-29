@@ -21,7 +21,7 @@ FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/ci_policy.py", "tests/tes
 
 
 def risk(path):
-    if path in CRITICAL:
+    if path in CRITICAL or path.startswith("installer/") or path == "tools/build-installer.py":
         return "full"
     if path in CI_WORKFLOWS:
         return "integration"

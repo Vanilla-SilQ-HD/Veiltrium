@@ -36,6 +36,11 @@ class Routing(unittest.TestCase):
         self.assertTrue(selected['full_required'])
         self.assertEqual(plan(["veiltrium.sh"], draft=False)['profile'], "full")
 
+    def test_installer_modules_and_builder_require_full(self):
+        for path in ("installer/modules.txt", "installer/state/node.sh", "installer/README.md",
+                     "tools/build-installer.py"):
+            self.assertEqual(plan([path])["profile"], "full")
+
     def test_unknown_code_is_conservative(self):
         self.assertEqual(plan(["tools/new-installer.sh"])['profile'], "full")
 
