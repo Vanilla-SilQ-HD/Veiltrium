@@ -81,7 +81,7 @@ jobs:
 
       - name: Emulate a fresh VPS (sshd with password and root login)
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
             -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
           printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
@@ -125,14 +125,11 @@ jobs:
       - name: Install (first run)
         # GLOBALPING=0 (saved): the many re-runs below would exceed Globalping's anonymous limit;
         # the check itself runs once in its own step and in the upgrade job
-        env:
-          RELEASE_PANEL: ${{ inputs.release_panel }}
         run: |
-          if [[ "$RELEASE_PANEL" == true ]]; then
-            sudo env -u PANEL_BINARY NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 GLOBALPING=0 bash ./veiltrium.sh
-          else
-            sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 GLOBALPING=0 NODE_BINARY=/tmp/veiltrium-node PANEL_BINARY=/tmp/veiltrium-panel bash ./veiltrium.sh
-          fi
+          # Terminal output includes generated credentials. Use the installer's
+          # separate operational log for diagnostics, including failed installs.
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 GLOBALPING=0 \
+            NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh >/dev/null
 
       - name: Verify and remember the selected Reality endpoint
         run: |
@@ -152,7 +149,7 @@ jobs:
 
       - name: Assertions
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           systemctl is-active hysteria-server
           systemctl is-enabled hysteria-server nftables fail2ban
           sudo ss -Hulpn 'sport = :443' | grep '"hysteria"' >/dev/null
@@ -266,7 +263,7 @@ jobs:
 
       - name: Firewall seen from outside (separate network namespace)
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           sudo ip netns add ext
           sudo ip link add veth-h type veth peer name veth-e
           sudo ip link set veth-e netns ext
@@ -331,7 +328,7 @@ jobs:
 
       - name: TrustTunnel client end-to-end
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           mkdir -p /tmp/ttc
           gh release download v1.3.0 --repo TrustTunnel/TrustTunnelClient \
             --pattern 'trusttunnel_client-v1.3.0-linux-x86_64.tar.gz' --dir /tmp/ttc
@@ -344,7 +341,7 @@ jobs:
           SNI="$(sudo awk -F= '$1=="T_SNI"{print $2}' /etc/trusttunnel/node.env)"
           sudo /usr/local/bin/trusttunnel_endpoint /etc/trusttunnel/vpn.toml /etc/trusttunnel/hosts.toml \
             -c "$U" -a 192.0.2.1:8443 --format toml > /tmp/tt-endpoint.toml
-          grep -E '^(hostname|addresses|username|upstream_protocol) ' /tmp/tt-endpoint.toml
+          grep -E '^(hostname|addresses|upstream_protocol) ' /tmp/tt-endpoint.toml
           grep -F 'BEGIN CERTIFICATE' /tmp/tt-endpoint.toml >/dev/null
           # client config as in the client's own integration tests, SOCKS mode, certificate pinned (no skip).
           # It runs on the server itself: the ext namespace has no DNS or internet for the client's
@@ -405,7 +402,7 @@ jobs:
           echo "59b092fc760afd952b90644609bf2e2c2f42b5006cf647129c151160340aa204  /tmp/sb/awgm-box-44-linux-amd64" | sha256sum -c
           install -m 755 /tmp/sb/awgm-box-44-linux-amd64 /tmp/sb/sing-box
           SB=/tmp/sb/sing-box
-          "$SB" version | head -1
+          "$SB" version | sed -n '1p'
           sudo awk '/^\{/{f=1} f{print} f&&/^\}/{exit}' /root/veiltrium/client.txt > /tmp/router.json
           jq -e '.type=="hysteria2" and .tls.insecure==false and (.tls.certificate_public_key_sha256|length)==1' /tmp/router.json
           jq '.server="127.0.0.1"' /tmp/router.json > /tmp/delivered.json
@@ -466,10 +463,13 @@ jobs:
           run_case "reality wrong public_key"          ".tls.reality.public_key=\"AAAA${RPK:4}\"" fail "$V" || rc=1
           exit $rc
 
+      - name: Dual-stack split routing and full tunnel with sing-box
+        run: sudo unshare --mount --net --pid --fork --mount-proc bash tests/singbox-netns.sh /tmp/sb/sing-box
+
       - name: fail2ban bans real failed password logins (from outside)
         if: ${{ inputs.profile == 'full' }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           # The attacker is the external address 192.0.2.2 in the ext namespace (fail2ban
           # ignores the server's own addresses because of ignoreself).
           for i in 1 2 3 4 5 6; do
@@ -492,8 +492,9 @@ jobs:
       - name: Reboot simulation (cold firewall, sysctl, services)
         if: ${{ inputs.profile == 'full' }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           sudo systemctl stop nftables          # as after a reboot: no rules
+          if systemctl is-active --quiet veiltrium-awg; then echo 'AmneziaWG still up without its firewall'; exit 1; fi
           test -z "$(sudo nft list table inet veiltrium 2>/dev/null || true)"
           sudo systemctl start nftables
           sudo nft list table inet veiltrium >/dev/null
@@ -512,9 +513,12 @@ jobs:
           sudo sysctl -q -w net.core.rmem_max=212992
           sudo systemctl restart systemd-sysctl
           test "$(sysctl -n net.core.rmem_max)" = 16777216
-          sudo systemctl restart fail2ban hysteria-server xray trusttunnel
+          # Requires=nftables.service stops the tunnel when the firewall stops.
+          # Like a boot, start the enabled tunnel again after sysctls and packet filters.
+          sudo systemctl restart fail2ban hysteria-server xray trusttunnel veiltrium-awg
           sleep 3
-          systemctl is-active hysteria-server fail2ban xray trusttunnel
+          systemctl is-active hysteria-server fail2ban xray trusttunnel veiltrium-awg
+          sudo bash ./veiltrium.sh --status --json - | jq -e '.amneziawg.ready' >/dev/null
 
       - name: Hysteria client with the share link (URI)
         run: |
@@ -539,6 +543,8 @@ jobs:
         run: |
           set -euo pipefail
           KEEP="/etc/hysteria/node.env /etc/hysteria/config.yaml /etc/hysteria/server.crt /etc/hysteria/server.key
+            /etc/veiltrium/amneziawg.json /etc/veiltrium/awg-server.json /etc/systemd/system/veiltrium-awg.service
+            /root/veiltrium/client.awg.conf /root/veiltrium/client.singbox.json
             /usr/local/etc/xray/reality.env /usr/local/etc/xray/config.json
             /etc/trusttunnel/node.env /etc/trusttunnel/cert.pem /etc/trusttunnel/key.pem /etc/trusttunnel/vpn.toml
             /etc/trusttunnel/hosts.toml /etc/trusttunnel/credentials.toml
@@ -546,10 +552,10 @@ jobs:
             /etc/systemd/system/veiltrium-scanner-block.service /etc/systemd/system/veiltrium-recover.service
             /etc/nftables.conf /etc/fail2ban/jail.d/veiltrium-sshd.local /etc/sysctl.d/99-zz-veiltrium-hardening.conf
             /etc/ssh/sshd_config.d/00-veiltrium-hardening.conf /root/veiltrium/probe.env /etc/veiltrium/probe.env"
-          ids() { for s in hysteria-server xray trusttunnel fail2ban; do systemctl show "$s" -p InvocationID --value; done; }
+          ids() { for s in hysteria-server xray trusttunnel veiltrium-awg fail2ban; do systemctl show "$s" -p InvocationID --value; done; }
           links() { sudo grep -E '^(hysteria2|vless|tt)://' /root/veiltrium/client.txt; }
           before="$(sudo sha256sum $KEEP)"; ids0="$(ids)"; links0="$(links)"
-          # live connections through all three protocols, from outside
+          # Long downloads through the three proxy services from outside.
           bash tests/longconn.sh start
           # the updates "need" a reboot: a working node must still not reboot by itself
           sudo touch /run/reboot-required
@@ -748,7 +754,7 @@ jobs:
           set -euo pipefail
           sudo systemctl stop veiltrium-traffic.timer
           trap 'sudo systemctl start veiltrium-traffic.timer' EXIT
-          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --add-client carol
+          sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --add-client carol >/dev/null
           bash tests/features-ci.sh d
           sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --remove-client carol
 
@@ -788,7 +794,7 @@ jobs:
 
       - name: Emulate a fresh VPS
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
             -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
           printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
@@ -813,7 +819,7 @@ jobs:
             port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0",0)); print(s.getsockname()[1])')"
           fi
           echo "VT_TEST_REALITY_PORT=$port" >> "$GITHUB_ENV"
-          sudo env NEEDRESTART_SUSPEND=1 HY2_AUTO_REBOOT=0 VT_AUTO_REBOOT=0 REALITY_PORT="$port" bash /tmp/old.sh
+          sudo env NEEDRESTART_SUSPEND=1 HY2_AUTO_REBOOT=0 VT_AUTO_REBOOT=0 REALITY_PORT="$port" bash /tmp/old.sh >/dev/null
           # a client of the old version must survive the move too
           sudo env NEEDRESTART_SUSPEND=1 bash /tmp/old.sh --add-client anna > /tmp/old-add.log 2>&1 || { cat /tmp/old-add.log; exit 1; }
 
@@ -889,7 +895,7 @@ jobs:
           grep -F 'moving it to the Veiltrium names' /tmp/up.log >/dev/null || { echo "the move did not run"; tail -60 /tmp/up.log; exit 1; }
           if sudo grep -F 'ERROR:' /var/log/veiltrium-install.log; then exit 1; fi
           # The same credentials and links must survive the move.
-          [ "$keys0" = "$(keyview)" ] || { echo "keys or configs changed:"; diff <(echo "$keys0") <(keyview) | sed -E 's/[0-9a-f]{20,}/<secret>/g'; exit 1; }
+          [ "$keys0" = "$(keyview)" ] || { echo "keys or configs changed during upgrade"; exit 1; }
           # the one expected restart of the move: the new config has its statistics endpoints
           sudo grep -E '^H_STATS_PORT=' /etc/hysteria/node.env >/dev/null
           sudo jq -e '.inbounds[0].settings.clients[0].email == "main"' /usr/local/etc/xray/config.json >/dev/null
@@ -897,7 +903,7 @@ jobs:
           sudo jq -e '.inbounds[0].settings.clients[-1].email == "@panel" and .routing.rules[0].outboundTag == "panel"' /usr/local/etc/xray/config.json >/dev/null
           sudo grep -E '^  vless://.*-panel$' /root/veiltrium/panel.txt >/dev/null
           creds1="$(creds /root/veiltrium/client.txt /root/veiltrium/clients/anna.txt)"
-          [ "$creds0" = "$creds1" ] || { echo "links changed"; diff <(echo "$creds0") <(echo "$creds1") | sed -E 's/[0-9a-f]{20,}/<secret>/g'; exit 1; }
+          [ "$creds0" = "$creds1" ] || { echo "client credentials changed during upgrade"; exit 1; }
           [ "$state0" = "$(sudo cat /etc/veiltrium/probe.env; sudo grep -E '^C_(UUID|HY2_PASS|TT_PASS)=' /etc/veiltrium/clients/anna.env)" ] || { echo "probe key or client secrets changed"; exit 1; }
           sudo grep -x "$name0" /etc/veiltrium/node.env >/dev/null || { echo "node name lost"; sudo cat /etc/veiltrium/node.env; exit 1; }
           # nothing of the old names is left

@@ -511,7 +511,7 @@ if [[ "${RELEASE_PANEL:-false}" == true ]]; then bash tests/release-panel-ci.sh;
 if sudo grep -F 'ERROR:' /var/log/veiltrium-install.log; then fail "the import logged an error"; fi
 test "$awg_export" = "$(sudo sha256sum /root/veiltrium/client.awg.conf /root/veiltrium/clients/carol.awg.conf)" || fail "AmneziaWG profiles changed on import"
 links1="$(creds "$MAIN" "$CF")"
-[ "$links0" = "$links1" ] || { echo "links changed:"; diff <(echo "$links0") <(echo "$links1") | sed -E 's/[0-9a-f]{20,}/<secret>/g'; exit 1; }
+[ "$links0" = "$links1" ] || fail "client credentials changed after import"
 sudo bash ./veiltrium.sh --list-clients --json - 2>/dev/null | jq -e '.clients | map(.name) == ["main", "carol"]'
 state_is carol active ""
 H_MAIN="$(sudo grep -m1 '^hysteria2://' "$MAIN")"

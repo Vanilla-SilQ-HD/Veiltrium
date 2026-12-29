@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI only: Reality candidate checks, controlled re-selection, rollback,
 # interruption, lock and trial, against the local test sites (tests/sites-setup.sh).
-set -euxo pipefail
+set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: "&" in ${var/a/b} would mean the match
 RENV=/usr/local/etc/xray/reality.env
 XCFG=/usr/local/etc/xray/config.json

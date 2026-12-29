@@ -12,15 +12,20 @@ systemctl is-enabled --quiet veiltrium-awg
 [[ "$(systemctl show veiltrium-awg -p User --value)" == veiltrium-awg ]]
 pid="$(systemctl show veiltrium-awg -p MainPID --value)"
 sudo grep -Eq '^CapEff:[[:space:]]+0+$' "/proc/$pid/status"
-sudo nft list chain inet veiltrium awg_nat | grep -q 'masquerade'
-sudo nft list chain inet veiltrium input | grep -q 'iifname "vtawg0" drop'
+# Read the entire chain. An early grep exit can give nft SIGPIPE under pipefail.
+echo 'Checking service identity, NAT and input isolation'
+sudo nft list chain inet veiltrium awg_nat | grep -F 'masquerade' >/dev/null
+sudo nft list chain inet veiltrium input | grep -F 'iifname "vtawg0" drop' >/dev/null
 for f in /etc/veiltrium/{amneziawg,awg-server}.json /root/veiltrium/client.awg.conf; do
     [[ "$(sudo stat -c '%a %U' "$f")" == '600 root' ]]
 done
 sudo jq -e '(.peers|keys)==["main"] and (.peers.main | has("private") | not)' /etc/veiltrium/awg-server.json >/dev/null
+echo 'Checking readiness and the exported device profiles'
 sudo bash ./veiltrium.sh --status --json - | jq -e '
     .amneziawg.ready and .amneziawg.active_peers==1 and .services["veiltrium-awg"]=="active"
     and .amneziawg.mtu>=1280 and .amneziawg.port>=1024 and .routing.requested' >/dev/null
+# The runner owns this temporary directory. Only the installer requires root.
+# shellcheck disable=SC2024
 sudo bash ./veiltrium.sh --show-client main --json - > "$w/client.json"
 jq -erj '.amneziawg.config' "$w/client.json" | sudo cmp -s - /root/veiltrium/client.awg.conf
 routes=()

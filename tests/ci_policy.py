@@ -28,7 +28,8 @@ def risk(path):
     if path.startswith("tests/browser/") or path.startswith("panel/web/"):
         return "fast"
     if path.startswith("panel/") or path in {
-        "tests/clients-ci.sh", "tests/panel-ci.sh", "tests/features-ci.sh", "tests/release-panel-ci.sh"
+        "tests/clients-ci.sh", "tests/panel-ci.sh", "tests/features-ci.sh", "tests/release-panel-ci.sh",
+        "tests/amneziawg-ci.sh", "tests/amneziawg-netns.sh", "tests/singbox-netns.sh",
     }:
         return "integration"
     if path in FAST_TESTS or (path.startswith("tests/unit-") and path.endswith(".sh")):

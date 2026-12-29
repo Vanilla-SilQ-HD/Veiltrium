@@ -4,7 +4,7 @@
 # runs on the router (awgm-box fork, linux-amd64 of the same release) and with
 # BusyBox applets instead of GNU tools where the router has BusyBox.
 # This is a simulation: there is no Russian home network here.
-set -euxo pipefail
+set -euo pipefail
 FORK_VER="44"
 FORK_ASSET="awgm-box-${FORK_VER}-linux-amd64"
 FORK_SHA="59b092fc760afd952b90644609bf2e2c2f42b5006cf647129c151160340aa204"
@@ -16,7 +16,7 @@ gh release download "$FORK_VER" --repo hoaxisr/awgm-box \
     --pattern "$FORK_ASSET" --dir "$W" --clobber
 echo "$FORK_SHA  $W/$FORK_ASSET" | sha256sum -c
 install -m 755 "$W/$FORK_ASSET" "$W/sing-box"
-"$W/sing-box" version | head -1
+"$W/sing-box" version | sed -n '1p'
 
 # BusyBox applets first in PATH (the router's userland); curl, ip, iptables, tcpdump stay real.
 BB="$(command -v busybox)"
