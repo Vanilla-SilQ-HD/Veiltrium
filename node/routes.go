@@ -1,0 +1,156 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+
+	"go4.org/netipx"
+)
+
+const ripeURL = "https://stat.ripe.net/data/country-resource-list/data.json?resource=ru&v4_format=prefix"
+
+type allocation struct {
+	Status   string `json:"status"`
+	Endpoint string `json:"data_call_name"`
+	Data     struct {
+		QueryTime string `json:"query_time"`
+		Resources struct {
+			IPv4 []netip.Prefix `json:"ipv4"`
+			IPv6 []netip.Prefix `json:"ipv6"`
+		} `json:"resources"`
+	} `json:"data"`
+}
+
+type routing struct {
+	Date    string         `json:"date"`
+	Direct  []netip.Prefix `json:"direct"`
+	Allowed string         `json:"allowed"`
+	Domains []string       `json:"domains"`
+}
+
+var errRoutes = errors.New("invalid or stale RU allocation list")
+
+func parseAllocation(r io.Reader, now time.Time) (routing, error) {
+	var a allocation
+	const limit = 2 << 20
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil || len(b) > limit || json.Unmarshal(b, &a) != nil || a.Status != "ok" || a.Endpoint != "country-resource-list" {
+		return routing{}, errRoutes
+	}
+	stamp, err := time.Parse("2006-01-02T15:04:05", a.Data.QueryTime)
+	if err != nil || stamp.After(now.Add(24*time.Hour)) || now.Sub(stamp) > 14*24*time.Hour {
+		return routing{}, errRoutes
+	}
+	v4, v6 := a.Data.Resources.IPv4, a.Data.Resources.IPv6
+	if len(v4) < 5000 || len(v4) > 30000 || len(v6) < 500 || len(v6) > 10000 {
+		return routing{}, errRoutes
+	}
+	var bld netipx.IPSetBuilder
+	for i, networks := range [][]netip.Prefix{v4, v6} {
+		for _, p := range networks {
+			ip := p.Addr()
+			if !p.IsValid() || p != p.Masked() || !ip.IsGlobalUnicast() || ip.IsPrivate() ||
+				(i == 0 && (!ip.Is4() || p.Bits() < 12)) ||
+				(i == 1 && (!ip.Is6() || ip.As16()[0]>>5 != 1 || p.Bits() < 25)) {
+				return routing{}, errRoutes
+			}
+			bld.AddPrefix(p)
+		}
+	}
+	set, err := bld.IPSet()
+	if err != nil {
+		return routing{}, errRoutes
+	}
+	return buildRoutes(set, stamp)
+}
+
+func buildRoutes(set *netipx.IPSet, stamp time.Time) (routing, error) {
+	direct := set.Prefixes()
+	// Guard both aggregate address space and prefix counts against truncated
+	// responses and accidental changes to the country or response format.
+	var size4, size6 uint64
+	var count4, count6 int
+	for _, p := range direct {
+		if p.Addr().Is4() {
+			size4 += 1 << uint(32-p.Bits())
+			count4++
+		} else {
+			if p.Bits() <= 48 {
+				size6 += 1 << uint(48-p.Bits())
+			}
+			count6++
+		}
+	}
+	if size4 < 25000000 || size4 > 75000000 || size6 < 100_000_000 || size6 > 1_200_000_000 ||
+		count4 < 3000 || count6 < 500 {
+		return routing{}, errRoutes
+	}
+	for _, s := range []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+		"169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3", "2001:db8::/32",
+		"1.1.1.1/32", "1.0.0.1/32", "8.8.8.8/32"} {
+		if set.OverlapsPrefix(netip.MustParsePrefix(s)) {
+			return routing{}, errRoutes
+		}
+	}
+	var through netipx.IPSetBuilder
+	through.AddPrefix(netip.MustParsePrefix("0.0.0.0/0"))
+	through.AddPrefix(netip.MustParsePrefix("::/0"))
+	through.RemoveSet(set)
+	via, err := through.IPSet()
+	if err != nil {
+		return routing{}, err
+	}
+	var allowed []string
+	for _, p := range via.Prefixes() {
+		allowed = append(allowed, p.String())
+	}
+	result := routing{Date: stamp.Format(time.DateOnly), Direct: direct, Allowed: strings.Join(allowed, ", "),
+		Domains: []string{"ru", "su", "xn--p1ai", "xn--80adxhks"}}
+	if len(result.Allowed) > 1200000 {
+		return routing{}, errRoutes
+	}
+	return result, nil
+}
+
+// Refresh only on explicit installer runs. The client never fetches a remote
+// policy while connecting. A missing or expired policy means a full tunnel.
+func refresh(path string) error {
+	now := time.Now().UTC()
+	var old routing
+	stamp := time.Time{}
+	if readJSON(path, &old) == nil && len(old.Direct) > 3000 && old.Allowed != "" && len(old.Domains) > 0 {
+		stamp, _ = time.Parse(time.DateOnly, old.Date)
+		if stamp.After(now.Add(24 * time.Hour)) {
+			stamp = time.Time{}
+		}
+		if now.Sub(stamp) < 7*24*time.Hour {
+			return nil
+		}
+	}
+	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get(ripeURL)
+	if err == nil {
+		defer res.Body.Close()
+		if res.StatusCode == http.StatusOK {
+			var next routing
+			next, err = parseAllocation(res.Body, now)
+			if err == nil {
+				return writeJSON(path, next)
+			}
+		} else {
+			err = fmt.Errorf("RIPEstat HTTP status %d", res.StatusCode)
+		}
+	}
+	if now.Sub(stamp) <= 45*24*time.Hour {
+		fmt.Fprintf(os.Stderr, "RU routes: keeping the last verified list from %s (%v)\n", old.Date, err)
+		return nil
+	}
+	return fmt.Errorf("cannot refresh RU routes: %w", err)
+}
