@@ -1,7 +1,16 @@
 # nftables: own table only. $1 = 1 to open the VLESS Reality port.
-apply_firewall() {
+firewall_text() {
     local reality_on="$1" reality_in="" reality_out="" reality_egress=""
-    local scan_rules="" scan_include=""
+    local scan_rules="" scan_include="" tunnel_drop="" forward="" nat=""
+    if (( AWG_ACTIVE )); then
+        tunnel_drop='        iifname "vtawg0" drop'$'\n'
+        if [[ "${SCANNER_BLOCK}" == 1 ]]; then
+            scan_rules+="        ip saddr @scanners4 udp dport ${AWG_LISTEN} drop"$'\n'
+            scan_rules+="        ip6 saddr @scanners6 udp dport ${AWG_LISTEN} drop"$'\n'
+        fi
+        forward="$(awg_forward_text)"$'\n'
+        nat="$(awg_nat_text)"$'\n'
+    fi
     if [[ "${reality_on}" == "1" ]]; then
         reality_in="        # VLESS Reality (TCP)"$'\n'"        tcp dport ${REALITY_PORT} accept"$'\n'
         if [[ "${PANEL_ENABLE}" == "1" && "${PANEL_VPN}" == "1" ]]; then
@@ -19,7 +28,7 @@ apply_firewall() {
     fi
     if [[ "${SCANNER_BLOCK}" == "1" ]]; then
         # Proxy ports only: SSH stays reachable even if the list ever covers our own network.
-        scan_rules="        # Known scanner networks: the proxy ports stay silent for them (SSH is not affected)"$'\n'
+        scan_rules+="        # Known scanner networks: the proxy ports stay silent for them (SSH is not affected)"$'\n'
         scan_rules+="        ip saddr @scanners4 udp dport ${HY2_PORT} drop"$'\n'
         scan_rules+="        ip6 saddr @scanners6 udp dport ${HY2_PORT} drop"$'\n'
         if [[ "${reality_on}" == "1" ]]; then
@@ -32,7 +41,10 @@ apply_firewall() {
         fi
         scan_include="include \"${SCANNER_FILE}\""
     fi
-    cat > /etc/nftables.conf.vt-new <<EOF
+    if (( AWG_ACTIVE )); then
+        reality_in+="        # AmneziaWG (UDP)"$'\n'"        udp dport ${AWG_LISTEN} accept"$'\n'
+    fi
+    cat <<EOF
 #!/usr/sbin/nft -f
 # veiltrium: server firewall.
 # Only our own table is recreated; rules of fail2ban and other services are left alone.
@@ -76,7 +88,7 @@ table inet veiltrium {
     chain input {
         type filter hook input priority filter; policy drop;
 
-        ct state invalid drop
+${tunnel_drop}        ct state invalid drop
 ${scan_rules}        ct state { established, related } accept
         iif "lo" accept
 
@@ -101,9 +113,9 @@ ${reality_in}    }
 
     chain forward {
         type filter hook forward priority filter; policy drop;
-    }
+${forward}    }
 
-    chain output {
+${nat}    chain output {
         type filter hook output priority filter; policy accept;
         meta skuid ${HY2_UID} jump proxy_egress
 ${reality_out}    }
@@ -123,6 +135,47 @@ ${reality_egress}${DNS_RULES}        fib daddr type local reject
 }
 ${scan_include}
 EOF
+}
+
+# Only return packets and traffic from the tunnel to a public address on
+# the selected uplink can cross the host. Input from the tunnel is dropped
+# before conntrack, including traffic to the VPS's own public addresses.
+awg_forward_text() {
+    cat <<EOF
+        ct state invalid drop
+        iifname "vtawg0" oifname "vtawg0" drop
+        iifname "vtawg0" tcp dport 25 reject
+        iifname "vtawg0" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } reject
+        iifname "vtawg0" ip daddr ${PUBLIC_IP} reject
+        iifname "vtawg0" oifname "${AWG_DEV}" ip saddr ${AWG_IPV4} accept
+        iifname "${AWG_DEV}" oifname "vtawg0" ip daddr ${AWG_IPV4} ct state { established, related } accept
+EOF
+    if [[ -n "${AWG_DEV6}" ]]; then
+        cat <<EOF
+        iifname "vtawg0" ip6 daddr { 2001:db8::/32, 2002::/16 } reject
+        iifname "vtawg0" oifname "${AWG_DEV6}" ip6 saddr ${AWG_IPV6} ip6 daddr 2000::/3 accept
+        iifname "${AWG_DEV6}" oifname "vtawg0" ip6 daddr ${AWG_IPV6} ct state { established, related } accept
+EOF
+    else
+        printf '        iifname "vtawg0" meta nfproto ipv6 reject\n'
+    fi
+}
+
+awg_nat_text() {
+    cat <<EOF
+    chain awg_nat {
+        type nat hook postrouting priority srcnat; policy accept;
+        iifname "vtawg0" oifname "${AWG_DEV}" ip saddr ${AWG_IPV4} masquerade
+EOF
+    if [[ -n "${AWG_DEV6}" ]]; then
+        printf '        iifname "vtawg0" oifname "%s" ip6 saddr %s masquerade\n' "${AWG_DEV6}" "${AWG_IPV6}"
+    fi
+    printf '    }\n'
+}
+
+apply_firewall() {
+    local reality_on="$1"
+    firewall_text "${reality_on}" > /etc/nftables.conf.vt-new
     nft -c -f /etc/nftables.conf.vt-new || die "nftables rejected the rules; the firewall was not changed."
     chmod 700 /etc/nftables.conf.vt-new
     sync
@@ -139,4 +192,5 @@ EOF
     OPEN_PORTS="SSH ${SSH_PORTS[*]}/TCP, ${HY2_PORT}/UDP (Hysteria)"
     if [[ "${reality_on}" == "1" ]]; then OPEN_PORTS+=", ${REALITY_PORT}/TCP (VLESS Reality)"; fi
     if [[ "${TT_ENABLE}" == "1" ]]; then OPEN_PORTS+=", ${TT_PORT}/TCP+UDP (TrustTunnel)"; fi
+    if (( AWG_ACTIVE )); then OPEN_PORTS+=", ${AWG_LISTEN}/UDP (AmneziaWG)"; fi
 }

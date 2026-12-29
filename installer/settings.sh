@@ -4,7 +4,7 @@
 #  https://github.com/Vanilla-SilQ-HD/Veiltrium
 #
 #  veiltrium.sh: self-contained, hardened installer for Hysteria 2,
-#  VLESS Reality (Xray) and TrustTunnel on a fresh Ubuntu 26.04 server. No
+#  VLESS Reality (Xray), TrustTunnel and AmneziaWG on Ubuntu 24.04 or 26.04. No
 #  third-party panels or install scripts: only the official release binaries,
 #  SHA-256 pinned.
 #
@@ -98,7 +98,7 @@ fi
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-12-04"
+SCRIPT_VERSION="2026-12-30"
 
 # ---- Pinned versions (change only together with the checksums) -------------
 HY2_VERSION="v2.14.0"
@@ -119,6 +119,18 @@ TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae623
 PANEL_VERSION="panel-v0.1.10"
 PANEL_SHA256_AMD64="6541dda132ecd4977f6e13201fd31348749c9869b09822c05dfe4123607f6c11"
 PANEL_SHA256_ARM64="3c58e50616130cd263c31079320d9e3434427fff9afa6d63ed6c14c1c819b8b9"
+
+# The node helper is independent of the optional panel. Both are published by
+# the same component release and checked before first execution.
+AWG_VERSION="v3.1.20261221"
+NODE_SHA256_AMD64=""
+NODE_SHA256_ARM64=""
+NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
+AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
+AWG_PORT="${AWG_PORT:-}"                         # automatic high UDP port, kept across upgrades
+AWG_MTU="${AWG_MTU:-}"                           # auto from egress MTU, or an explicit safe value
+RU_BYPASS="${RU_BYPASS:-}"                       # new nodes: direct Russian routes, 0: full tunnel
+HY2_PORT_GIVEN="${HY2_PORT:+1}"
 
 # ---- Settings (can be overridden with environment variables) ---------------
 HY2_PORT="${HY2_PORT:-443}"
@@ -219,6 +231,16 @@ TRIAL_DROPIN="${TRIAL_DROPIN_DIR}/50-veiltrium-trial.conf"
 TRIAL_UNIT="veiltrium-trial-end"
 TOTAL_STEPS=13
 PANEL_BIN="/usr/local/bin/veiltrium-panel"
+AWG_STATE="${SCANNER_DIR}/amneziawg.json"
+AWG_SERVER="${SCANNER_DIR}/awg-server.json"
+AWG_UNIT="/etc/systemd/system/veiltrium-awg.service"
+AWG_STATS="/run/veiltrium-awg/traffic.json"
+RU_ROUTES="${SCANNER_DIR}/ru-routes.json"
+NODE_BIN="/usr/local/lib/veiltrium/veiltrium-node"
+NODE_TOOL=""
+AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
+AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
+RU_READY=0; RU_DATE=""
 PANEL_LIB="/usr/local/lib/veiltrium"            # the copy of this script the panel helper runs
 PANEL_ETC="/etc/veiltrium-panel"                # readable by the panel's group (the node's own state is not)
 PANEL_AUTH="${PANEL_ETC}/auth"

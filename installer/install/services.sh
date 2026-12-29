@@ -38,6 +38,13 @@ if (( ${#DNS6[@]} )); then
     DNS_RULES+="        ip6 daddr { $(IFS=,; echo "${DNS6[*]}") } meta l4proto { tcp, udp } th dport 53 accept"$'\n'
 fi
 SSH_SET="$(IFS=,; echo "${SSH_PORTS[*]}")"
+if [[ -z "${PUBLIC_IP}" ]]; then
+    PUBLIC_IP="$(detect_public_ip)"
+    [[ -n "${PUBLIC_IP}" ]] || die "could not detect the server's public IPv4; set it manually: PUBLIC_IP=x.x.x.x bash $0"
+    is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
+fi
+prepare_node
+prepare_awg
 
 if [[ -f /etc/nftables.conf && ! -f /etc/nftables.conf.orig-veiltrium ]] && ! grep -qE 'veiltrium|hy2-secure-install' /etc/nftables.conf; then
     cp -p /etc/nftables.conf /etc/nftables.conf.orig-veiltrium

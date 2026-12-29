@@ -7,6 +7,7 @@ build_report() {
     if [[ "${MODE}" == "diagnose" && -s "${TMPD}/russia.json" ]]; then russia_file="${TMPD}/russia.json"; fi
     jq -n --arg now "$(date -u +%FT%TZ)" --arg version "${SCRIPT_VERSION}" --arg mode "${MODE}" \
         --arg server "${PUBLIC_IP:-}" --arg label "${LABEL}" --arg n_clients "${#CL_NAMES[@]}" --arg standby "${N_STANDBY}" \
+        --argjson awg "$(awg_status_json)" --argjson routing "$(routing_json)" \
         --arg h_auth "${H_AUTH:-}" \
         --arg r_enabled "${REALITY_ENABLE}" --arg r_site "${R_SITE:-}" --arg r_port "${REALITY_PORT}" \
         --arg r_vps "${REALITY_VPS:-untested}" --arg r_fallback "${RP_FALLBACK:-untested}" \
@@ -47,7 +48,7 @@ build_report() {
               certificate_sha256: $t_cert_sha,
               h2: proof($t_h2; $t_mts_h2), h3: proof($t_h3; $t_mts_h3)
             } else {enabled: false} end),
-          reachable_from_russia: $russia,
+          amneziawg: $awg, routing: $routing, reachable_from_russia: $russia,
           changes: ($changes | lines), links_to_update: ($links | lines), rollbacks: ($rollbacks | lines)
         }'
 }

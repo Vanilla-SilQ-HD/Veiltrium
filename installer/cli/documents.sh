@@ -4,66 +4,70 @@
 # standby_links, standby_outbounds (outbounds + a urltest group) and a longer awg_group.
 # subscription_base64 (string) and singbox_profile (object) are null for a disabled client.
 client_json() {
-    local vless="" i hy_sb='[]' vless_sb='[]' tt_sb='[]' sb='[]' sub_b64="" profile=null
-    if ! client_is_disabled "$1"; then
-        sub_b64="$(client_sub_b64 "$1")"
-        profile="$(client_singbox_profile_json "$1" | jq -c .)"
-    fi
+    local b="${TMPD}/export-client" sub_b64="" disabled=0
+    local config=/dev/null direct=/dev/null tt=/dev/null tt_ru=/dev/null ipfile=/dev/null
+    local -a extras=()
     client_creds "$1"
-    if [[ -n "${R_SITE}" ]]; then vless="$(vless_link "${CC_UUID}")"; fi
-    if (( ${#STANDBY[@]} )); then
-        sb="$(jq -nc '$ARGS.positional' --args "${STANDBY[@]}")"
-        hy_sb="$(for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
-            hy2_link "${CC_USER}" "${CC_PASS}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))"; printf '\n'; done \
-            | jq -R -s -c 'split("\n") | map(select(length > 0))')"
-        if [[ -n "${vless}" ]]; then
-            vless_sb="$(for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
-                vless_link "${CC_UUID}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))"; printf '\n'; done \
-                | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+    # A single source for the CLI, the web panel and the downloaded profiles.
+    # Large CIDR lists and private keys never go in the process argument list.
+    profile_file "${b}.json" client_singbox_full_json "$1"
+    profile_file "${b}.links" client_sub_links "$1"
+    if client_is_disabled "$1"; then
+        disabled=1
+    else
+        sub_b64="$(client_sub_b64 "$1")"
+        write_tunnel_profiles "${b}" "$1" "$2"
+        if (( AWG_ACTIVE )); then config="${b}.awg.conf"; fi
+        if [[ -s "${b}.tt.toml" ]]; then tt="${b}.tt.toml"; fi
+        if (( RU_READY )); then
+            profile_file "${b}.direct" singbox_routes < "${b}.json"
+            extras+=(--slurpfile split "${b}.direct")
+            if (( AWG_ACTIVE )); then
+                direct="${b}.awg.ru.conf"
+                profile_file "${b}.ips" amnezia_exclusions
+                ipfile="${b}.ips"
+            fi
+            if [[ -s "${b}.tt.ru.toml" ]]; then tt_ru="${b}.tt.ru.toml"; fi
         fi
-        if [[ -n "${3:-}" ]]; then tt_sb="$(printf '%s\n' "$3" | jq -R -s -c 'split("\n") | map(select(length > 0))')"; fi
     fi
     jq -n --arg name "$1" --arg created "${CC_CREATED}" --arg label "${LABEL}" --arg server "${HOST}" \
-        --arg hy_link "$(hy2_link "${CC_USER}" "${CC_PASS}")" --arg auth "${CC_AUTH}" --arg hy_sni "${HY2_SNI}" \
-        --argjson hy_port "${HY2_PORT}" --arg pk "${PK_SHA}" --arg cert "${CERT_SHA}" \
-        --arg vless "${vless}" --arg uuid "${CC_UUID}" --arg r_site "${R_SITE}" --argjson r_port "${REALITY_PORT}" \
-        --arg fp "${REALITY_FP}" --arg pbk "${R_PUB}" --arg sid "${R_SID}" --arg tt "$2" \
-        --arg sub_b64 "${sub_b64}" --argjson profile "${profile}" \
-        --argjson sb "${sb}" --argjson hy_sb "${hy_sb}" --argjson vless_sb "${vless_sb}" --argjson tt_sb "${tt_sb}" \
-        --argjson lim "$(client_limits_json "$1")" \
-        --argjson traffic "$(traffic_client_json "$1")" '
-        def hy_out($s; $tag): {type: "hysteria2", tag: $tag, server: $s, server_port: $hy_port, password: $auth,
-            tls: {enabled: true, server_name: $hy_sni, insecure: false, certificate_public_key_sha256: [$pk]}};
-        def awg($s; $tag): {type: "hysteria2", tag: $tag, server: $s, server_port: $hy_port, password: $auth,
-            tls: {enabled: true, server_name: $hy_sni, certificate_public_key_sha256: [$pk]}};
-        def vless_out($s; $tag): {type: "vless", tag: $tag, server: $s, server_port: $r_port, uuid: $uuid,
-            flow: "xtls-rprx-vision", tls: {enabled: true, server_name: $r_site,
-              utls: {enabled: true, fingerprint: $fp},
-              reality: {enabled: true, public_key: $pbk, short_id: $sid}}};
-        def urltest($tag; $tags): {type: "urltest", tag: $tag, outbounds: $tags,
-            url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50};
-        def numbered($tag): [range(0; $sb | length)] | map($tag + "-standby" + (. + 1 | tostring));
-        {schema: "veiltrium-client/1", name: $name, main: ($name == "main"),
-         created: (if $created == "" then null else $created end), node_name: $label, server: $server}
-         + (if ($sb | length) > 0 then {standby: $sb} else {} end)
+        --argjson disabled "${disabled}" --arg cert "${CERT_SHA}" --slurpfile full "${b}.json" \
+        --rawfile links "${b}.links" --rawfile tt <(printf '%s' "$2") --rawfile tt_sb <(printf '%s' "${3:-}") \
+        --rawfile sub_b64 <(printf '%s' "${sub_b64}") --rawfile awg "${config}" --rawfile awg_ru "${direct}" \
+        --rawfile ttc "${tt}" --rawfile ttc_ru "${tt_ru}" --slurpfile ips "${ipfile}" \
+        --argjson routing "$(routing_json)" --argjson lim "$(client_limits_json "$1")" \
+        --argjson traffic "$(traffic_client_json "$1")" "${extras[@]}" '
+        def lines: split("\n") | map(select(length > 0));
+        def standbys($list; $links; $tag):
+            if ($list|length) < 2 then {} else
+              {standby_links: $links[1:], standby_outbounds: ($list[1:] +
+                [($full[0].outbounds[] | select(.tag=="auto") | .tag = ("Veiltrium-auto-" + $tag) | .outbounds = ($list | map(.tag)))])}
+            end;
+        $full[0].outbounds as $ob
+        | ($ob | map(select(.type=="hysteria2"))) as $hy
+        | ($ob | map(select(.type=="vless"))) as $v
+        | ($links | lines) as $all
+        | ($ARGS.named.split[0] // null) as $split
+        | {schema: "veiltrium-client/1", name: $name, main: ($name == "main"),
+           created: (if $created == "" then null else $created end), node_name: $label, server: $server}
+         + (if ($hy | length) > 1 then {standby: ($hy[1:]|map(.server))} else {} end)
          + $lim
-         + {hysteria2: ({link: $hy_link, auth: $auth, sni: $hy_sni, port: $hy_port, pin_sha256: $cert,
-           outbound: hy_out($server; "hy2"),
-           awg_group: ([awg($server; "Veiltrium")]
-             + [range(0; $sb | length) as $i | awg($sb[$i]; "Veiltrium-standby" + ($i + 1 | tostring))])}
-           + (if ($sb | length) > 0 then {standby_links: $hy_sb,
-               standby_outbounds: ([range(0; $sb | length) as $i | hy_out($sb[$i]; "hy2-standby" + ($i + 1 | tostring))]
-                 + [urltest("Veiltrium-auto-hy2"; ["hy2"] + numbered("hy2"))])} else {} end)),
-         vless: (if $vless == "" then null else ({link: $vless, sni: $r_site, port: $r_port,
-           outbound: vless_out($server; "reality")}
-           + (if ($sb | length) > 0 then {standby_links: $vless_sb,
-               standby_outbounds: ([range(0; $sb | length) as $i | vless_out($sb[$i]; "reality-standby" + ($i + 1 | tostring))]
-                 + [urltest("Veiltrium-auto-reality"; ["reality"] + numbered("reality"))])} else {} end)) end),
-         trusttunnel: (if $tt == "" then null else ({link: $tt}
-           + (if ($tt_sb | length) > 0 then {standby_links: $tt_sb} else {} end)) end),
-         subscription_base64: (if $sub_b64 == "" then null else $sub_b64 end),
-         singbox_profile: $profile,
-         traffic: $traffic}'
+         + {hysteria2: ({link: $all[0], auth: $hy[0].password, sni: $hy[0].tls.server_name, port: $hy[0].server_port, pin_sha256: $cert,
+            outbound: $hy[0],
+            awg_group: ($hy | map(.tag |= sub("^hy2"; "Veiltrium") | del(.tls.insecure)))}
+            + standbys($hy; ($all | map(select(startswith("hysteria2://")))); "hy2")),
+           vless: (if ($v|length)==0 then null else
+             ($all | map(select(startswith("vless://")))) as $vl
+             | {link:$vl[0], sni:$v[0].tls.server_name, port:$v[0].server_port, outbound:$v[0]} + standbys($v; $vl; "reality") end),
+           trusttunnel: (if $tt == "" then null else ({link: $tt}
+            + (if ($hy | length)>1 then {standby_links: ($tt_sb|lines)} else {} end)
+            + (if $ttc!="" then {config:$ttc, config_ru:(if $ttc_ru!="" then $ttc_ru else null end)} else {} end)) end),
+           subscription_base64: (if $sub_b64 == "" then null else $sub_b64 end),
+           singbox_profile: (if $disabled==1 then null else ($split // $full[0]) end),
+           traffic: $traffic}
+         + (if $split!=null then {singbox_full:$full[0]} else {} end)
+         + (if $routing.requested then {routing:$routing} else {} end)
+         + (if $awg!="" then {amneziawg:{config:$awg, config_ru:(if $awg_ru!="" then $awg_ru else null end), ip_list:($ips[0] // null)}} else {} end)'
 }
 
 # The clients of the node as JSON (no secrets).
@@ -75,11 +79,11 @@ clients_json() {
         for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
             printf '%s\t%s\t%s\n' "${CL_NAMES[i]}" "${CL_CREATED[i]}" "$(client_limits_json "${CL_NAMES[i]}" "${trc}")"
         done
-    } | jq -R -s --arg label "${LABEL}" --arg server "${PUBLIC_IP}" --arg auth "${H_AUTH}" \
+    } | jq -R -s --argjson awg "${AWG_ACTIVE}" --arg label "${LABEL}" --arg server "${PUBLIC_IP}" --arg auth "${H_AUTH}" \
         --argjson standby "$(jq -nc '$ARGS.positional' --args "${STANDBY[@]+"${STANDBY[@]}"}")" \
-        --argjson tr "${trc}" '
-        split("\n") | map(select(length > 0) | split("\t")) |
-        {schema: "veiltrium-clients/1", node_name: $label, server: $server, hysteria_auth: $auth, standby: $standby,
+        --slurpfile counters <(printf '%s' "${trc}") '
+        $counters[0] as $tr | split("\n") | map(select(length > 0) | split("\t")) |
+        {schema: "veiltrium-clients/1", amneziawg: ($awg==1), node_name: $label, server: $server, hysteria_auth: $auth, standby: $standby,
          clients: map({name: .[0], main: (.[0] == "main"), created: (if (.[1] // "") == "" then null else .[1] end),
             traffic: ($tr[.[0]] // {up: 0, down: 0, last_seen: null, by_protocol: {}})} + (.[2] | fromjson))}'
 }
@@ -92,8 +96,8 @@ client_limits_json() {
     i="$(client_index "$1")"
     if [[ -n "${i}" ]]; then st="${CL_STATE[i]:-active}"; rs="${CL_REASON[i]:-}"; lim="${CL_LIMIT[i]:-}"; ex="${CL_EXPIRES[i]:-}"; rst="${CL_RESET[i]:-none}"; fi
     if [[ -z "${trc}" ]]; then trc="$(traffic_doc | jq -c '.clients')"; fi
-    jq -nc --argjson tr "${trc}" --arg n "$1" --arg st "${st}" --arg rs "${rs}" --arg lim "${lim}" --arg ex "${ex}" --arg rst "${rst}" '
-        {state: $st, reason: (if $rs == "" then null else $rs end), limit: (if $lim == "" then null else ($lim | tonumber) end),
+    jq -nc --slurpfile counters <(printf '%s' "${trc}") --arg n "$1" --arg st "${st}" --arg rs "${rs}" --arg lim "${lim}" --arg ex "${ex}" --arg rst "${rst}" '
+        $counters[0] as $tr | {state: $st, reason: (if $rs == "" then null else $rs end), limit: (if $lim == "" then null else ($lim | tonumber) end),
          expires: (if $ex == "" then null else $ex end), reset: $rst,
          period_start: (if $lim != "" or $rst != "none" then ($tr[$n].period_start // null) else null end),
          period_bytes: (if $lim != "" or $rst != "none" then ($tr[$n].period_bytes // 0) else null end)}'
@@ -126,7 +130,9 @@ server_load_json() {
 # A fast overview of the node: no network tests, no secrets.
 status_json() {
     local svc st="" vh vx vt os report n scan ru tr
-    for svc in hysteria-server xray trusttunnel; do
+    local -a services=(hysteria-server xray trusttunnel)
+    if (( AWG_ACTIVE )); then services+=(veiltrium-awg); fi
+    for svc in "${services[@]}"; do
         st+="${svc}=$(systemctl is-active "${svc}" 2>/dev/null || true)"$'\n'
     done
     vh="$("${HY2_BIN}" version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
@@ -148,6 +154,7 @@ status_json() {
         --arg fw "$(nft list table inet veiltrium >/dev/null 2>&1 && echo 1 || echo 0)" \
         --arg server "${PUBLIC_IP}" --arg os "${os}" --arg uptime "$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)" \
         --arg reboot "$([[ -f /run/reboot-required ]] && echo 1 || echo 0)" --arg st "${st}" \
+        --argjson awg "$(awg_status_json)" --argjson routing "$(routing_json)" \
         --arg vh "${vh}" --arg vx "${vx}" --arg vt "${vt:+v${vt}}" --arg n "${n}" --arg h_auth "${H_AUTH}" \
         --arg r_site "${R_SITE}" --arg r_port "${REALITY_PORT}" --arg r_mts "$(mts_status reality "${R_SITE:-none}")" \
         --arg h_sni "${H_SNI}" --arg h_port "${HY2_PORT}" --arg h_mts "$(mts_status hysteria2 "${H_SNI:-none}")" \
@@ -163,7 +170,8 @@ status_json() {
          os: $os, uptime_seconds: ($uptime | tonumber), reboot_required: ($reboot == "1"),
          resources: $resources,
          services: ($st | split("\n") | map(select(length > 0) | split("=") | {key: .[0], value: .[1]}) | from_entries),
-         versions: {hysteria: $vh, xray: $vx, trusttunnel: $vt},
+         versions: {hysteria: $vh, xray: $vx, trusttunnel: $vt, amneziawg: $awg.version},
+         amneziawg: $awg, routing: $routing,
          clients: {added: ($n | tonumber), hysteria_auth: $h_auth},
          reality: (if $r_site == "" then null else {sni: $r_site, port: ($r_port | tonumber), home_network: $r_mts, home_checked_at: (if $r_at == "" then null else $r_at end)} end),
          hysteria2: {sni: $h_sni, port: ($h_port | tonumber), home_network: $h_mts, home_checked_at: (if $h_at == "" then null else $h_at end)},

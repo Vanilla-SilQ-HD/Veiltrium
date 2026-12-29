@@ -34,6 +34,11 @@ client_sub_b64() {
 # the Hysteria 2 and VLESS Reality outbounds with the standby ones, a urltest group "auto",
 # a selector "proxy" (default auto), DNS over HTTPS through the proxy, sniffing and DNS hijack.
 client_singbox_profile_json() {
+    if (( RU_READY )); then client_singbox_full_json "$1" | singbox_routes
+    else client_singbox_full_json "$1"; fi
+}
+
+client_singbox_full_json() {
     local jauth i objs=() tags=()
     client_creds "$1"
     jauth="$(json_escape "${CC_AUTH}")"
@@ -47,8 +52,8 @@ client_singbox_profile_json() {
             objs+=("$(vless_outbound_text "${STANDBY[i]}" "reality-standby$(( i + 1 ))" "${CC_UUID}")"); tags+=("reality-standby$(( i + 1 ))")
         done
     fi
-    jq -n --argjson ob "$(json_objects_text "${objs[@]}")" '
-        $ARGS.positional as $tags |
+    json_objects_text "${objs[@]}" | jq '
+        . as $ob | $ARGS.positional as $tags |
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
          inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true, stack: "mixed"}],
@@ -72,11 +77,18 @@ write_if_changed() {
 # client has neither (stale files are removed).
 write_client_bundle() {
     if client_is_disabled "$2"; then
-        rm -f "$1.sub" "$1.singbox.json"
+        remove_bundles "$1"
         return 0
     fi
     write_if_changed "$1.sub" "$(client_sub_b64 "$2")"
-    write_if_changed "$1.singbox.json" "$(client_singbox_profile_json "$2")" $'\n'
+    if (( RU_READY )); then
+        profile_file "$1.singbox.full.json" client_singbox_full_json "$2"
+        profile_file "$1.singbox.json" singbox_routes < "$1.singbox.full.json"
+    else
+        profile_file "$1.singbox.json" client_singbox_full_json "$2"
+        rm -f "$1.singbox.full.json"
+    fi
+    write_tunnel_profiles "$1" "$2" "${3:-}"
     return 0
 }
 
@@ -88,6 +100,16 @@ phones_section_text() {
         files="   (This client is disabled: it has no subscription and no sing-box profile.)"
     else
         files="   Files: $1.singbox.json (sing-box profile), $1.sub (subscription)."
+        if (( AWG_ACTIVE )); then
+            files+=$'\n'"   AmneziaWG 3.1: $1.awg.conf (full tunnel, QR available). One device per client."
+        fi
+        if [[ -n "${3:-}" && -s "${TT_DIR}/cert.pem" ]]; then files+=$'\n'"   TrustTunnel CLI: $1.tt.toml (full tunnel)."; fi
+        if (( RU_READY )); then
+            files+=$'\n'"   Direct RU routes (RIPEstat, ${RU_DATE}) in $1.singbox.json. Full tunnel: $1.singbox.full.json."
+            if (( AWG_ACTIVE )); then files+=$'\n'"   AmneziaWG desktop: $1.awg.ru.conf (IP ranges only, many routes)."; fi
+            if [[ -n "${3:-}" && -s "${TT_DIR}/cert.pem" ]]; then files+=$'\n'"   TrustTunnel CLI with direct RU routes: $1.tt.ru.toml."; fi
+            files+=$'\n'"   Direct connections disclose your own IP. Reimport to update routes. Links and subscriptions carry no routing policy."
+        fi
     fi
     cat <<EOF
 ${num}) Phones and apps
@@ -194,7 +216,7 @@ EOF
     else
         foot="Revoke this client on the server:  bash veiltrium.sh --remove-client ${name}"
     fi
-    phones_text="$(phones_section_text "${file%.txt}" "${name}")"
+    phones_text="$(phones_section_text "${file%.txt}" "${name}" "$2")"
     cat <<EOF
 ${dis_text}Veiltrium connection details: node ${LABEL}, client ${name} ($(date '+%Y-%m-%d %H:%M %Z'))
 Keep this secret: the links and configs contain passwords and keys.
@@ -260,7 +282,12 @@ write_client_files() {
     tt_standby_links "${T_USER}" "${TT_URL}"
     client_details main "${TT_URL}" "${CLIENT_FILE}" > "${CLIENT_FILE}.new"
     mv -f "${CLIENT_FILE}.new" "${CLIENT_FILE}"
-    write_client_bundle "${CLIENT_FILE%.txt}" main
+    write_client_bundle "${CLIENT_FILE%.txt}" main "${TT_URL}"
+    if (( RU_READY && AWG_ACTIVE )); then
+        profile_file "${VT_ROOT_DIR}/ru-ip-list.json" amnezia_exclusions
+    else
+        rm -f "${VT_ROOT_DIR}/ru-ip-list.json"
+    fi
     if (( ${#CL_NAMES[@]} )); then install -d -m 700 "${CLIENT_FILES_DIR}"; fi
     for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
         tt=""
@@ -282,17 +309,12 @@ write_client_files() {
         install -m 600 /dev/null "${f}.new"
         client_details "${CL_NAMES[i]}" "${tt}" "${f}" > "${f}.new"
         mv -f "${f}.new" "${f}"
-        write_client_bundle "${f%.txt}" "${CL_NAMES[i]}"
+        write_client_bundle "${f%.txt}" "${CL_NAMES[i]}" "${tt}"
     done
-    for f in "${CLIENT_FILES_DIR}"/*.txt; do
+    for f in "${CLIENT_FILES_DIR}"/*.{txt,sub,singbox.json,singbox.full.json,awg.conf,awg.ru.conf,tt.toml,tt.ru.toml}; do
         [[ -f "${f}" ]] || continue
-        n="${f##*/}"; n="${n%.txt}"
-        if [[ -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
-    done
-    for f in "${CLIENT_FILES_DIR}"/*.sub "${CLIENT_FILES_DIR}"/*.singbox.json; do
-        [[ -f "${f}" ]] || continue
-        n="${f##*/}"; n="${n%.sub}"; n="${n%.singbox.json}"
-        if [[ -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
+        n="${f##*/}"; n="${n%%.*}"
+        if [[ "${n}" =~ ${CLIENT_RE} && -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
     done
     return 0
 }

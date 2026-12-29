@@ -6,7 +6,7 @@ HELPER_SET_RE='^set-client ([a-z0-9][a-z0-9_-]{0,31}) limit=(none|[0-9]{1,16}) e
 
 # The saved node name. Sets N_NAME (may be empty), N_SAVED (1: a choice was saved) and LABEL.
 load_node_name() {
-    N_NAME=""; N_SAVED=0; N_GLOBALPING=""; N_STANDBY=""; N_PANEL_VPN=""
+    N_NAME=""; N_SAVED=0; N_GLOBALPING=""; N_STANDBY=""; N_PANEL_VPN=""; N_RU_BYPASS=""
     if [[ -s "${NODE_ENV}" ]]; then
         # shellcheck disable=SC1090
         source "${NODE_ENV}"
@@ -21,6 +21,7 @@ load_node_name() {
     # PANEL_VPN: explicit setting, else the saved one, else on
     if [[ -z "${PANEL_VPN}" ]]; then PANEL_VPN="${N_PANEL_VPN:-1}"; fi
     [[ "${PANEL_VPN}" == "0" || "${PANEL_VPN}" == "1" ]] || PANEL_VPN=1
+    if [[ -z "${RU_BYPASS}" ]]; then RU_BYPASS="${N_RU_BYPASS}"; fi
     # STANDBY_HOSTS: explicit setting ("none" clears), else the saved list, else none
     if [[ -n "${STANDBY_HOSTS}" ]]; then N_STANDBY="${STANDBY_HOSTS}"; fi
     standby_parse "${N_STANDBY}" || die "${STANDBY_ERR}"
@@ -76,6 +77,7 @@ save_node_name() {   # $1 = 1: the name is a choice (explicit, detected or "none
         printf 'N_GLOBALPING=%q\n' "${GLOBALPING}"
         if [[ -n "${N_STANDBY}" ]]; then printf 'N_STANDBY=%q\n' "${N_STANDBY}"; fi
         printf 'N_PANEL_VPN=%q\n' "${PANEL_VPN:-1}"
+        if [[ -n "${RU_BYPASS}" ]]; then printf 'N_RU_BYPASS=%q\n' "${RU_BYPASS}"; fi
     } > "${NODE_ENV}.new"
     mv -f "${NODE_ENV}.new" "${NODE_ENV}"
     LABEL="Veiltrium${N_NAME:+-${N_NAME}}"

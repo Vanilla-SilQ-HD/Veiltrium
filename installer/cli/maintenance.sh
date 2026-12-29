@@ -38,6 +38,8 @@ if [[ "${MODE}" != "install" ]]; then
     load_ports
     case "${MODE}" in status|standby-status|standby-receipt|verify-standby|list-clients|show-client|qr|add-client|remove-client|reset-client|set-client|disable-client|enable-client|enforce|trial) load_clients ;; esac
     load_node_name
+    load_awg
+    load_ru_routes
     set_hy2_auth_main
     PUBLIC_IP="${PUBLIC_IP:-${PROBE_SERVER}}"
     if [[ -n "${H_PORT}" ]]; then HY2_PORT="${H_PORT}"; fi
@@ -64,6 +66,7 @@ if [[ "${MODE}" != "install" ]]; then
             if [[ -n "${H_PASSWORD}" ]]; then WATCH_SVCS+=(hysteria-server); fi
             if [[ -n "${R_SITE}" ]]; then WATCH_SVCS+=(xray); fi
             if [[ -n "${T_USER}" ]]; then WATCH_SVCS+=(trusttunnel); fi
+            if (( AWG_ACTIVE )); then WATCH_SVCS+=(veiltrium-awg); fi
             alert_watch_services "${WATCH_SVCS[@]+"${WATCH_SVCS[@]}"}"
             alert_watch_standby
             exit 0 ;;
@@ -255,6 +258,10 @@ if [[ "${MODE}" != "install" ]]; then
         if [[ "${state}" == "active" ]]; then ok "${svc}: active"; else warn "${svc}: ${state:-unknown}"; fi
     done
     info "Hysteria $("${HY2_BIN}" version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo '?'), Xray $("${XRAY_BIN}" version 2>/dev/null | awk 'NR==1{print "v"$2}' || echo '?'), TrustTunnel v$("${TT_BIN}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo '?')"
+    if (( AWG_ACTIVE )); then
+        if awg_healthy; then ok "AmneziaWG ${AWG_VERSION} ready on ${AWG_LISTEN}/UDP, MTU ${AWG_LINK_MTU}, ${AWG_PEERS} active peer(s)"
+        else warn "AmneziaWG health check failed"; DIAG_FAIL=1; fi
+    fi
     info "Node ${LABEL}: clients main + $(count_clients) added (see --list-clients); the checks below use the main client"
     if [[ -n "${R_SITE}" ]]; then
         printf '\n'; info "VLESS Reality: SNI ${R_SITE}, port ${REALITY_PORT}/TCP; candidates (${CAND_SOURCE}): ${CAND_LIST[*]}"

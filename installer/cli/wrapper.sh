@@ -115,6 +115,10 @@ qr_show() {
         fi
     done < <(qr_links "${file}")
     (( n > 0 )) || die "no links found in ${file}."
+    if (( AWG_ACTIVE )) && [[ -s "${file%.txt}.awg.conf" ]]; then
+        printf '\nAmneziaWG 3.1 (full tunnel; direct RU routes require the separate file)\n'
+        qrencode -t ansiutf8 < "${file%.txt}.awg.conf" || warn "Import the .awg.conf file instead."
+    fi
     if [[ -s "${file%.txt}.sub" ]]; then
         printf '\nSubscription (base64)\n'
         if ! qrencode -t ansiutf8 < "${file%.txt}.sub"; then

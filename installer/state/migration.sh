@@ -17,7 +17,7 @@ export_name_ok() {
     case "$1" in
         meta|MANIFEST|hysteria/node.env|hysteria/server.crt|hysteria/server.key|reality/reality.env|\
         trusttunnel/node.env|trusttunnel/cert.pem|trusttunnel/key.pem|\
-        veiltrium/node.env|veiltrium/probe.env|veiltrium/reality-candidates) return 0 ;;
+        veiltrium/node.env|veiltrium/probe.env|veiltrium/reality-candidates|veiltrium/amneziawg.json) return 0 ;;
         clients/*.env)
             n="${1#clients/}"; n="${n%.env}"
             if [[ "${n}" =~ ${CLIENT_RE} && "${n}" != "main" ]]; then return 0; fi ;;
@@ -35,6 +35,7 @@ export_path() {
         trusttunnel/node.env) printf '%s' "${TT_STATE}" ;;
         trusttunnel/cert.pem) printf '%s' "${TT_DIR}/cert.pem" ;;
         trusttunnel/key.pem) printf '%s' "${TT_DIR}/key.pem" ;;
+        veiltrium/amneziawg.json) printf '%s' "${AWG_STATE}" ;;
         veiltrium/node.env) printf '%s' "${NODE_ENV}" ;;
         veiltrium/probe.env) printf '%s' "${PROBE_ENV}" ;;
         veiltrium/reality-candidates) printf '%s' "${CANDIDATES_FILE}" ;;
@@ -93,7 +94,7 @@ env_value_ok() {
         T_USER) [[ "${v}" =~ ^[A-Za-z0-9_-]{1,32}$ ]] ;;
         T_IPV6) [[ -z "${v}" || "${v}" == "true" || "${v}" == "false" ]] ;;
         N_NAME) [[ -z "${v}" || "${v}" =~ ${NAME_RE} ]] ;;
-        N_GLOBALPING|N_PANEL_VPN) [[ "${v}" == "0" || "${v}" == "1" ]] ;;
+        N_GLOBALPING|N_PANEL_VPN|N_RU_BYPASS) [[ "${v}" == "0" || "${v}" == "1" ]] ;;
         N_STANDBY)   # what save_node_name writes: 1-3 distinct public IPv4 addresses, comma-separated
             ( standby_parse "${v}" ) && [[ -n "${v}" && "${v}" != "none" && "${v}" =~ ^[0-9.]+(,[0-9.]+){0,2}$ ]] ;;
         PROBE_KEY) [[ "${v}" =~ ^[0-9a-f]{64}$ ]] ;;
@@ -195,7 +196,9 @@ export_tree_ok() {
             hysteria/node.env) env_file_ok "${f}" "H_PASSWORD H_SNI H_PORT" "H_MASQ H_AUTH H_STATS_PORT H_STATS_SECRET" || { echo "bad ${rel}"; return 1; } ;;
             reality/reality.env) env_file_ok "${f}" "R_UUID R_PRIV R_PUB R_SID R_SITE" "R_STATS_PORT R_ADMIN_UUID" || { echo "bad ${rel}"; return 1; } ;;
             trusttunnel/node.env) env_file_ok "${f}" "T_USER T_PASS T_SNI" "T_IPV6 T_STATS_PORT" || { echo "bad ${rel}"; return 1; } ;;
-            veiltrium/node.env) env_file_ok "${f}" "" "N_NAME N_GLOBALPING N_STANDBY N_PANEL_VPN" || { echo "bad ${rel}"; return 1; } ;;
+            veiltrium/node.env) env_file_ok "${f}" "" "N_NAME N_GLOBALPING N_STANDBY N_PANEL_VPN N_RU_BYPASS" || { echo "bad ${rel}"; return 1; } ;;
+            veiltrium/amneziawg.json)
+                "${NODE_TOOL:-${NODE_BIN}}" info "${f}" >/dev/null 2>&1 || { echo "bad ${rel}"; return 1; } ;;
             veiltrium/probe.env) env_file_ok "${f}" "PROBE_KEY PROBE_SERVER" "" || { echo "bad ${rel}"; return 1; } ;;
             veiltrium/reality-candidates)
                 cnt=0
@@ -245,7 +248,7 @@ export_node() {
     install -d -m 700 "${d}"
     for rel in hysteria/node.env hysteria/server.crt hysteria/server.key reality/reality.env \
                trusttunnel/node.env trusttunnel/cert.pem trusttunnel/key.pem \
-               veiltrium/node.env veiltrium/probe.env veiltrium/reality-candidates; do
+               veiltrium/node.env veiltrium/probe.env veiltrium/reality-candidates veiltrium/amneziawg.json; do
         if [[ -s "$(export_path "${rel}")" ]]; then files+=("${rel}"); fi
     done
     for f in "${CLIENTS_DIR}"/*.env; do
@@ -356,6 +359,7 @@ export_unpack() {
     done
     (cd "${dest}" && sha256sum -c --quiet --strict MANIFEST >/dev/null 2>&1) \
         || die "a file of the export was changed (checksum mismatch); nothing was changed."
+    if [[ -s "${dest}/veiltrium/amneziawg.json" ]]; then node_tool; fi
     why="$(export_tree_ok "${dest}")" || die "the export did not pass the check (${why}); nothing was changed."
     return 0
 }
@@ -365,13 +369,18 @@ export_unpack() {
 # Sets IMPORT_FRESH (1: no node here).
 import_identity_ok() {
     local d="$1" have=0 f
-    for f in "${HY2_STATE}" "${XRAY_STATE}" "${TT_STATE}" "${HY2_CONFIG}"; do
+    for f in "${HY2_STATE}" "${XRAY_STATE}" "${TT_STATE}" "${HY2_CONFIG}" "${AWG_STATE}"; do
         if [[ -e "${f}" ]]; then have=1; fi
     done
     IMPORT_FRESH=1
     if (( have == 0 )); then return 0; fi
     IMPORT_FRESH=0
     if [[ -s "${HY2_STATE}" && "$(env_get "${HY2_STATE}" H_PASSWORD)" == "$(env_get "${d}/hysteria/node.env" H_PASSWORD)" ]]; then
+        if [[ -s "${AWG_STATE}" ]]; then
+            [[ -f "${d}/veiltrium/amneziawg.json" ]] || die "This backup lacks the AmneziaWG identity of the installed node."
+            "${NODE_TOOL:-${NODE_BIN}}" same-node "${AWG_STATE}" "${d}/veiltrium/amneziawg.json" \
+                || die "This server already runs a different AmneziaWG node."
+        fi
         if [[ -e "${XRAY_STATE}" ]]; then
             if [[ ! -f "${d}/reality/reality.env" || "$(env_get "${XRAY_STATE}" R_UUID)" != "$(env_get "${d}/reality/reality.env" R_UUID)" ]]; then
                 die "this server already runs a different node; nothing was changed."
@@ -407,6 +416,9 @@ import_place() {
         import_put "${d}/trusttunnel/node.env" "${TT_STATE}" 600 ""
         import_put "${d}/trusttunnel/cert.pem" "${TT_DIR}/cert.pem" 644 trusttunnel
         import_put "${d}/trusttunnel/key.pem" "${TT_DIR}/key.pem" 640 trusttunnel
+    fi
+    if [[ -f "${d}/veiltrium/amneziawg.json" ]]; then
+        import_put "${d}/veiltrium/amneziawg.json" "${AWG_STATE}" 600 ""
     fi
     if [[ -f "${d}/veiltrium/node.env" ]]; then
         grep -v '^N_NAME=' "${d}/veiltrium/node.env" > "${d}/node.env.tmp" || true

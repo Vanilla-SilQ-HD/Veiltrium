@@ -4,7 +4,7 @@
 # 127.0.0.1: lifetime totals of the process). A restart resets them, so they are read every 5 minutes
 # (veiltrium-traffic.timer) and right before a restart, and added to TRAFFIC_FILE (root only):
 #   {schema, since, updated_at,
-#    clients: {NAME: {up, down, last_seen, by_protocol: {hysteria2|vless|trusttunnel: {up, down}}}},
+#    clients: {NAME: {up, down, last_seen, by_protocol: {hysteria2|vless|trusttunnel|amneziawg: {up, down}}}},
 #    daily:   {YYYY-MM-DD: {NAME: {up, down}}}      (the last 90 days),
 #    tt_raw:  {NAME: {up, down}}}                   (the last TrustTunnel totals, to get deltas)
 # up = from the client, down = to the client. No secrets and no client addresses are stored.
@@ -105,15 +105,18 @@ TRAFFIC_MERGE_JQ='
 def num: (if type == "number" then . elif type == "string" then (tonumber? // 0) else 0 end) | if . > 0 then floor else 0 end;
 def ud($a; $b): {up: (($a.up | num) + ($b.up | num)), down: (($a.down | num) + ($b.down | num))};
 def known: with_entries(select(.key | IN($known[])));
+def snapshot($latest; $prev):
+    def delta($v; $p): ($v|num) as $n | ($p|num) as $base | if $n >= $base then $n-$base else $n end;
+    if $latest == null then {raw: $prev, delta: {}} else
+      ($latest | known | map_values({up:(.up|num), down:(.down|num)})) as $raw
+      | {raw:$raw, delta:($raw | with_entries(.value as $v | ($prev[.key] // {}) as $p |
+            .value = {up:delta($v.up; $p.up), down:delta($v.down; $p.down)}))}
+    end;
 ($cur | if type == "object" then . else {} end) as $c
-| ($c.tt_raw // {}) as $raw
-| (if $t == null then {} else
-    ($t | known | with_entries(.value as $v | ($raw[.key] // {}) as $p
-        | .value = {up: (if ($v.up | num) >= ($p.up | num) then ($v.up | num) - ($p.up | num) else ($v.up | num) end),
-                    down: (if ($v.down | num) >= ($p.down | num) then ($v.down | num) - ($p.down | num) else ($v.down | num) end)}))
-  end) as $tdelta
-| (if $t == null then $raw else ($t | known | map_values({up: (.up | num), down: (.down | num)})) end) as $newraw
-| {hysteria2: (($h // {}) | known), vless: (($x // {}) | known), trusttunnel: $tdelta} as $protos
+| snapshot($t; ($c.tt_raw // {})) as $tt
+| ($ARGS.named.awg // {}) as $a
+| snapshot($a.clients; (if $a.instance != null and $a.instance != $c.awg_instance then {} else ($c.awg_raw // {}) end)) as $aw
+| {hysteria2: (($h // {}) | known), vless: (($x // {}) | known), trusttunnel: $tt.delta, amneziawg: $aw.delta} as $protos
 | (reduce ($protos | to_entries[]) as $p ({};
     reduce ($p.value | to_entries[]) as $e (.;
         if ($e.value.up | num) + ($e.value.down | num) == 0 then . else .[$e.key] = ud(.[$e.key]; $e.value) end))) as $delta
@@ -137,7 +140,7 @@ def known: with_entries(select(.key | IN($known[])));
     | if ($delta | length) > 0 then .[$today] = (reduce ($delta | to_entries[]) as $e ((.[$today] // {}); .[$e.key] = ud(.[$e.key]; $e.value))) else . end
     | with_entries(select(.key >= $cutoff and (.value | length) > 0))) as $daily
 | {schema: "veiltrium-traffic/1", since: ($c.since // $now), updated_at: $now,
-   clients: $clients, daily: $daily, tt_raw: $newraw}'
+   clients: $clients, daily: $daily, tt_raw: $tt.raw, awg_raw: $aw.raw, awg_instance: ($a.instance // $c.awg_instance)}'
 
 # Reads the counters once and adds them to TRAFFIC_FILE. Under its own lock (the timer and an
 # install may meet); never fails: a node without counters, or an endpoint that does not answer,
@@ -151,19 +154,23 @@ traffic_collect() {
     return 0
 }
 traffic_collect_locked() {
-    local h x t cur="{}" now today cutoff known new periods
+    local h x t awg="" cur="{}" now today cutoff known new periods
     traffic_state
-    [[ -n "${TS_H_PORT}${TS_R_PORT}${TS_T_PORT}" ]] || return 0
+    if [[ -s "${AWG_STATS}" ]]; then
+        awg="$(jq -ce 'select((.instance|type)=="string" and (.clients|type)=="object")
+            | {instance,clients:(.clients|map_values({up,down}))}' "${AWG_STATS}" 2>/dev/null || true)"
+    fi
+    [[ -n "${TS_H_PORT}${TS_R_PORT}${TS_T_PORT}${awg}" ]] || return 0
     h="$(traffic_fetch_hysteria)"; x="$(traffic_fetch_xray)"; t="$(traffic_fetch_trusttunnel)"
-    [[ -n "${h}${x}${t}" ]] || return 0
+    [[ -n "${h}${x}${t}${awg}" ]] || return 0
     cur="$(traffic_read_file)"
     now="$(date -u +%FT%TZ)"; today="${now%%T*}"
     cutoff="$(date -u -d "${TRAFFIC_KEEP_DAYS} days ago" +%F)"
     known="$(traffic_known_names | jq -R -s -c 'split("\n") | map(select(length > 0))')"
     periods="$(client_periods_json "${today}")"
-    new="$(jq -n --argjson cur "${cur}" --argjson h "${h:-null}" --argjson x "${x:-null}" --argjson t "${t:-null}" \
+    new="$(jq -n --slurpfile history <(printf '%s' "${cur}") --argjson awg "${awg:-null}" --argjson h "${h:-null}" --argjson x "${x:-null}" --argjson t "${t:-null}" \
         --argjson known "${known}" --argjson periods "${periods}" --arg now "${now}" --arg today "${today}" --arg cutoff "${cutoff}" \
-        "${TRAFFIC_MERGE_JQ}")" || return 0
+        '$history[0] as $cur | '"${TRAFFIC_MERGE_JQ}")" || return 0
     traffic_write_file "${new}"
     return 0
 }
@@ -198,7 +205,7 @@ traffic_edit() {
 }
 # A removed client's counters go with it (a new client of the same name starts at zero).
 traffic_forget() {   # $1 = client name
-    traffic_edit 'del(.clients[$n]) | .daily |= map_values(del(.[$n])) | .tt_raw |= del(.[$n])' --arg n "$1"
+    traffic_edit 'del(.clients[$n]) | .daily |= map_values(del(.[$n])) | .tt_raw |= del(.[$n]) | .awg_raw |= del(.[$n])' --arg n "$1"
 }
 # All counters to zero (the TrustTunnel baseline stays, or its lifetime totals would count again).
 traffic_reset() {
@@ -211,12 +218,12 @@ traffic_doc() {
     local known cur
     known="$(traffic_known_names | jq -R -s -c 'split("\n") | map(select(length > 0))')"
     cur="$(traffic_read_file)"
-    jq -n --argjson cur "${cur}" --argjson known "${known}" '
-        ($cur.clients // {}) as $c
+    jq --argjson known "${known}" '
+        . as $cur | ($cur.clients // {}) as $c
         | ($known | map({key: ., value: ($c[.] // {up: 0, down: 0, last_seen: null, by_protocol: {}})}) | from_entries) as $clients
         | {schema: "veiltrium-traffic/1", since: ($cur.since // null), updated_at: ($cur.updated_at // null),
            totals: {up: ([$clients[].up] | add // 0), down: ([$clients[].down] | add // 0)},
-           clients: $clients, daily: ($cur.daily // {})}'
+           clients: $clients, daily: ($cur.daily // {})}' <<<"${cur}"
 }
 traffic_client_json() {   # $1 = client name -> {up, down, last_seen, by_protocol}
     traffic_doc | jq -c --arg n "$1" '.clients[$n] // {up: 0, down: 0, last_seen: null, by_protocol: {}}'
@@ -246,10 +253,10 @@ traffic_show() {
         printf '  %-24s %-12s %-12s %s\n' "${name}" "$(bytes_h "${up}")" "$(bytes_h "${down}")" "${seen}"
     done < <(jq -r '.clients | to_entries | sort_by(.key) | .[] | [.key, .value.up, .value.down, (.value.last_seen // "-")] | @tsv' <<<"${doc}")
     printf '  %-24s %-12s %-12s\n' total "$(bytes_h "$(jq -r '.totals.up' <<<"${doc}")")" "$(bytes_h "$(jq -r '.totals.down' <<<"${doc}")")"
-    if [[ -z "${TS_H_PORT}" && -z "${TS_R_PORT}" && -z "${TS_T_PORT}" ]]; then
+    if [[ -z "${TS_H_PORT}" && -z "${TS_R_PORT}" && -z "${TS_T_PORT}" && ! -s "${AWG_STATS}" ]]; then
         info "No counters are running on this node yet: run the installer once (bash $0) to enable them."
     else
-        info "Counters: Hysteria $([[ -n "${TS_H_PORT}" ]] && echo on || echo off), VLESS Reality $([[ -n "${TS_R_PORT}" ]] && echo on || echo off), TrustTunnel $([[ -n "${TS_T_PORT}" ]] && echo on || echo off); read every 5 minutes."
+        info "Counters: Hysteria $([[ -n "${TS_H_PORT}" ]] && echo on || echo off), VLESS Reality $([[ -n "${TS_R_PORT}" ]] && echo on || echo off), TrustTunnel $([[ -n "${TS_T_PORT}" ]] && echo on || echo off), AmneziaWG $([[ -s "${AWG_STATS}" ]] && echo on || echo off); read every 5 minutes."
     fi
     return 0
 }

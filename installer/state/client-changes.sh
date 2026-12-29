@@ -72,15 +72,27 @@ clients_change() {
     fi
     install -d -m 700 "${CLIENTS_DIR}"
     traffic_collect   # the services restart below and lose their counters
-    txn_begin hysteria hysteria-server.service "${HY2_CONFIG}" "${HY2_STATE}" "${regs[@]}"
-    if (( HAVE_REALITY == 1 )); then txn_begin reality xray.service "${XRAY_DIR}/config.json"; fi
-    if (( HAVE_TT == 1 )); then txn_begin trusttunnel trusttunnel.service "${TT_DIR}/credentials.toml"; fi
+    local svcs=hysteria-server.service reset=""
+    local -a files=("${HY2_CONFIG}" "${HY2_STATE}" "${regs[@]}")
+    if (( HAVE_REALITY )); then svcs+=$'\n'xray.service; files+=("${XRAY_DIR}/config.json"); fi
+    if (( HAVE_TT )); then svcs+=$'\n'trusttunnel.service; files+=("${TT_DIR}/credentials.toml"); fi
+    if [[ -s "${AWG_STATE}" ]]; then
+        files+=("${AWG_STATE}" "${AWG_SERVER}")
+        if (( AWG_ACTIVE )); then svcs+=$'\n'veiltrium-awg.service; fi
+    fi
+    txn_begin clients "${svcs}" "${files[@]}"
     case "${mode}" in
         add|reset) mv -f "${TMPD}/client.env" "${reg}" ;;
         apply) for f in "${staged[@]}"; do mv -f "${TMPD}/apply/${f}" "${CLIENTS_DIR}/${f}"; done ;;
         *) rm -f "${reg}" ;;
     esac
     load_clients
+    if [[ -s "${AWG_STATE}" ]]; then
+        if [[ "${mode}" == reset ]]; then reset="${name}"; fi
+        awg_plan --enabled="${AWG_ACTIVE}" --reset "${reset}"
+        awg_save
+        load_awg
+    fi
     H_AUTH="userpass"; set_hy2_auth_main
     if [[ "${mode}" == "add" || "${mode}" == "reset" ]]; then
         i="$(client_index "${name}")"
@@ -127,6 +139,8 @@ clients_change() {
     if (( HAVE_REALITY == 1 )); then systemctl restart xray.service || true; fi
     if (( HAVE_TT == 1 )); then systemctl restart trusttunnel.service || true; fi
 
+    if (( AWG_ACTIVE )); then systemctl restart veiltrium-awg.service || ok=0; fi
+
     # Real clients: the main client still works, every client that should work does, every
     # client that should not (removed, disabled, the previous credentials of a reset one) does not.
     step_mark check-hysteria
@@ -169,22 +183,19 @@ clients_change() {
             ok=0; warn "TrustTunnel did not start"
         fi
     fi
+    if (( AWG_ACTIVE )); then
+        step_mark check-amneziawg
+        if ! awg_healthy; then ok=0; warn "AmneziaWG did not load the expected peer list"; fi
+    fi
     if (( ok == 0 )); then
-        journalctl -u hysteria-server -u xray -u trusttunnel --no-pager -n 20 || true
-        txn_restore hysteria
-        if (( HAVE_REALITY == 1 )); then txn_restore reality; fi
-        if (( HAVE_TT == 1 )); then txn_restore trusttunnel; fi
+        txn_restore clients
         alert_notify rollback "a client change did not pass the checks; the previous clients and settings were restored."
         AUDIT_ROLLBACK=1
         die "the change did not pass the checks; the previous clients and settings were restored."
     fi
-    # The registry entry belongs to the Hysteria change, committed last: if the run is cut
-    # off between the commits, the registry and Hysteria agree and a re-run rebuilds the rest.
     step_mark commit
     CLIENT_FILES_STALE=1
-    if (( HAVE_REALITY == 1 )); then txn_commit reality; fi
-    if (( HAVE_TT == 1 )); then txn_commit trusttunnel; fi
-    txn_commit hysteria
+    txn_commit clients
     if [[ "${mode}" == "remove" ]]; then traffic_forget "${name}"; fi
 
     TT_URL=""

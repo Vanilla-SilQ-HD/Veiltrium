@@ -6,6 +6,24 @@ if ! cmp -s "${SCRIPT_PATH}" "${PANEL_LIB}/veiltrium.sh"; then
     mv -f "${PANEL_LIB}/veiltrium.sh.new" "${PANEL_LIB}/veiltrium.sh"
 fi
 write_cli_wrapper   # /usr/local/bin/veiltrium
+# Keep running timers intact if their units did not change.
+install_timer() {
+    local name="$1" enabled="$2" u verb=start unit="/etc/systemd/system/veiltrium-$1"
+    for u in service timer; do
+        if ! cmp -s "${TMPD}/${name}.${u}" "${unit}.${u}"; then
+            install -m 644 "${TMPD}/${name}.${u}" "${unit}.${u}"
+            verb=restart
+        fi
+    done
+    if [[ "${verb}" == restart ]]; then systemctl daemon-reload; fi
+    if [[ "${enabled}" == 1 ]]; then
+        systemctl enable "veiltrium-${name}.timer" >/dev/null 2>&1 || true
+        systemctl "${verb}" "veiltrium-${name}.timer" >/dev/null 2>&1 || warn "Could not start the ${name} timer."
+    else
+        systemctl disable --now "veiltrium-${name}.timer" >/dev/null 2>&1 || true
+    fi
+}
+
 cat > "${TMPD}/russia-check.service" <<EOF
 # veiltrium: periodic check from Russian networks
 [Unit]
@@ -31,21 +49,9 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 EOF
-RC_CHANGED=0
-for u in service timer; do
-    if ! cmp -s "${TMPD}/russia-check.${u}" "/etc/systemd/system/veiltrium-russia-check.${u}"; then
-        install -m 644 "${TMPD}/russia-check.${u}" "/etc/systemd/system/veiltrium-russia-check.${u}"
-        RC_CHANGED=1
-    fi
-done
-(( RC_CHANGED == 0 )) || systemctl daemon-reload
-if [[ "${GLOBALPING}" == "1" ]]; then
-    systemctl enable veiltrium-russia-check.timer >/dev/null 2>&1 || true
-    if (( RC_CHANGED == 1 )); then systemctl restart veiltrium-russia-check.timer >/dev/null 2>&1 || true
-    else systemctl start veiltrium-russia-check.timer >/dev/null 2>&1 || true; fi
+install_timer russia-check "${GLOBALPING}"
+if [[ "${GLOBALPING}" == 1 ]]; then
     info "The check from Russia repeats every 6 hours (GLOBALPING=0 turns it off)"
-else
-    systemctl disable --now veiltrium-russia-check.timer >/dev/null 2>&1 || true
 fi
 
 # ---- Alerts: the watch timer exists only while a channel is set -----------------
@@ -73,21 +79,9 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 EOF
-WT_CHANGED=0
-for u in service timer; do
-    if ! cmp -s "${TMPD}/watch.${u}" "/etc/systemd/system/veiltrium-watch.${u}"; then
-        install -m 644 "${TMPD}/watch.${u}" "/etc/systemd/system/veiltrium-watch.${u}"
-        WT_CHANGED=1
-    fi
-done
-(( WT_CHANGED == 0 )) || systemctl daemon-reload
-if (( A_ENABLED == 1 )); then
-    systemctl enable veiltrium-watch.timer >/dev/null 2>&1 || true
-    if (( WT_CHANGED == 1 )); then systemctl restart veiltrium-watch.timer >/dev/null 2>&1 || true
-    else systemctl start veiltrium-watch.timer >/dev/null 2>&1 || true; fi
+install_timer watch "${A_ENABLED}"
+if [[ "${A_ENABLED}" == 1 ]]; then
     info "Alerts on: $(alert_describe); services are checked every 5 minutes (test: bash $0 --test-alert)"
-else
-    systemctl disable --now veiltrium-watch.timer >/dev/null 2>&1 || true
 fi
 
 # ---- Traffic counters: read every 5 minutes (the installed copy, its own lock) ------
@@ -116,15 +110,5 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 EOF
-TC_CHANGED=0
-for u in service timer; do
-    if ! cmp -s "${TMPD}/traffic.${u}" "/etc/systemd/system/veiltrium-traffic.${u}"; then
-        install -m 644 "${TMPD}/traffic.${u}" "/etc/systemd/system/veiltrium-traffic.${u}"
-        TC_CHANGED=1
-    fi
-done
-(( TC_CHANGED == 0 )) || systemctl daemon-reload
-systemctl enable veiltrium-traffic.timer >/dev/null 2>&1 || true
-if (( TC_CHANGED == 1 )); then systemctl restart veiltrium-traffic.timer >/dev/null 2>&1 || true
-else systemctl start veiltrium-traffic.timer >/dev/null 2>&1 || true; fi
+install_timer traffic 1
 info "Traffic per client is counted (read every 5 minutes): bash $0 --traffic"

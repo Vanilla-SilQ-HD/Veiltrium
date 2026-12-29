@@ -30,6 +30,11 @@ Alerts and updates (outbound only; a service down, no reach from Russia, a rollb
   VT_YES=1                          --update without the question (--uninstall: VT_YES=uninstall)
 
 Ports and protocols:
+  AWG_ENABLE=1 | 0                 AmneziaWG 3.1 (new supported nodes: on, upgrades: keep)
+  AWG_PORT=51820                   free UDP port 1024-65535 (otherwise detected once)
+  AWG_MTU=auto | 1280-1420         derive MTU from the uplink, or explicitly set a safe value
+  RU_BYPASS=1 | 0                  direct RU routes in supported profiles (new nodes: on, saved)
+                                    direct destinations see the device IP; import the new profile
   HY2_PORT=443                      Hysteria UDP port (an existing node keeps its port)
   REALITY_PORT=443                  Reality TCP port (an existing node keeps its port unless given)
   TT_PORT=8443                      TrustTunnel TCP+UDP port (kept the same way)

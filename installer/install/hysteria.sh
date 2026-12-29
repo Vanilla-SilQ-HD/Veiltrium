@@ -16,11 +16,6 @@ if [[ "${HY2_MASQUERADE_URL}" == "auto" ]]; then H_MASQ="auto"
 elif [[ -n "${HY2_MASQUERADE_URL}" ]]; then H_MASQ="${HY2_MASQUERADE_URL}"
 elif [[ -z "${H_MASQ}" ]]; then H_MASQ="auto"; fi
 if [[ "${H_MASQ}" == "auto" ]]; then HY2_MASQ_URL="https://${HY2_SNI}"; else HY2_MASQ_URL="${H_MASQ}"; fi
-if [[ -z "${PUBLIC_IP}" ]]; then
-    PUBLIC_IP="$(detect_public_ip)"
-    [[ -n "${PUBLIC_IP}" ]] || die "could not detect the server's public IPv4; set it manually: PUBLIC_IP=x.x.x.x bash $0"
-    is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
-fi
 # A saved list may name this server itself (a standby deployed from an export of the
 # main node): drop it quietly; an explicit STANDBY_HOSTS with our own address stays an error.
 if [[ -z "${STANDBY_HOSTS}" && ",${N_STANDBY}," == *",${PUBLIC_IP},"* ]]; then

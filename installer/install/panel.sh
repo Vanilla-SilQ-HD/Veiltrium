@@ -52,12 +52,6 @@ else
             install -m 755 "${PANEL_NEW}" "${PANEL_BIN}.new" && sync && mv -f "${PANEL_BIN}.new" "${PANEL_BIN}"
             RESTART_PANEL=1
         fi
-        # the helper runs the copy of this script that installed the node
-        install -d -m 755 "${PANEL_LIB}"
-        if ! cmp -s "${SCRIPT_PATH}" "${PANEL_LIB}/veiltrium.sh"; then
-            install -m 755 "${SCRIPT_PATH}" "${PANEL_LIB}/veiltrium.sh.new"
-            mv -f "${PANEL_LIB}/veiltrium.sh.new" "${PANEL_LIB}/veiltrium.sh"
-        fi
         PANEL_UNITS_BEFORE="$(cat /etc/systemd/system/veiltrium-helper.socket /etc/systemd/system/veiltrium-helper@.service \
             /etc/systemd/system/veiltrium-panel.service 2>/dev/null | sha256sum || true)"
         cat > /etc/systemd/system/veiltrium-helper.socket <<EOF

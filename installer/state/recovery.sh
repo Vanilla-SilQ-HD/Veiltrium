@@ -51,6 +51,18 @@ for t in "${D}"/*/; do
         echo "veiltrium-recover: could not restore all ${name} files (disk full?); will retry" >&2
         continue
     fi
+    if [[ "${name}" == amneziawg ]]; then
+        # The old rules and service credential have been restored together.
+        systemctl daemon-reload
+        if [[ "${mode}" != --boot ]]; then
+            nft -f /etc/nftables.conf || continue
+        fi
+        if [[ -f "${t}/disable" ]]; then
+            systemctl disable veiltrium-awg.service >/dev/null 2>&1
+        else
+            systemctl enable veiltrium-awg.service >/dev/null 2>&1
+        fi
+    fi
     while IFS= read -r svc; do
         if [[ -f "${t}/disable" ]]; then
             systemctl disable "${svc}" >/dev/null 2>&1
@@ -83,7 +95,7 @@ install_recover() {
 [Unit]
 Description=Restore settings of an interrupted Veiltrium change
 After=local-fs.target
-Before=nftables.service hysteria-server.service xray.service trusttunnel.service
+Before=nftables.service hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
 ConditionPathExistsGlob=${TXN_DIR}/*/pending
 
 [Service]
@@ -120,6 +132,7 @@ txn_begin() {   # $1 name, $2 service, $3... files the change may replace
         fi
     done
     printf '%s\n' "${svc}" > "${d}/services"
+    if [[ "${name}" == amneziawg && ! -s "${AWG_SERVER}" ]]; then had=0; fi
     if (( had == 0 )); then : > "${d}/disable"; fi   # nothing existed before: restoring means "off"
     sync
     printf '%s\n' "$$" > "${d}/pending"

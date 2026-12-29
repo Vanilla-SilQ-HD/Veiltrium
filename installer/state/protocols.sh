@@ -99,3 +99,27 @@ save_candidates() {
     fi
     return 0
 }
+
+# $1 = variable, $2 = socket families, $3 = managed process (Linux comm),
+# $4 = fixed by user/state, $5 = other protocol ports in the same family.
+pick_port() {
+    local var="$1" family="$2" owner="$3" fixed="$4" reserved=" $5 "
+    local port="${!var}" opts listeners l conflict attempt
+    case "${family}" in tcp) opts=-Htlpn ;; udp) opts=-Hulpn ;; both) opts=-Htulpn ;; *) return 1 ;; esac
+    for (( attempt=0; attempt<64; attempt++ )); do
+        conflict=""
+        if [[ "${reserved}" == *" ${port} "* ]]; then conflict="another configured service"; fi
+        listeners="$(ss "${opts}" "sport = :${port}")" || die "Cannot check listening sockets for ${var}."
+        while IFS= read -r l; do
+            if [[ -n "${l}" && ( "${l}" != *"\"${owner}\""* || -z "${fixed}" ) ]]; then conflict="a running process"; fi
+        done <<<"${listeners}"
+        if [[ -z "${conflict}" ]]; then
+            if (( attempt )); then info "${var}=${!var} is busy. Selected free port ${port}."; fi
+            printf -v "${var}" '%s' "${port}"
+            return 0
+        fi
+        if [[ -n "${fixed}" ]]; then die "${var}=${port} conflicts with ${conflict}. Free it or choose a different port."; fi
+        port=$(( 10000 + RANDOM % 20000 ))
+    done
+    die "Cannot find a free port. Set ${var} explicitly."
+}

@@ -15,26 +15,33 @@ case "${ARCH}" in
            TT_ARCH="aarch64"; TT_SHA256="${TT_SHA256_ARM64}" ;;
     *) die "architecture ${ARCH} is not supported (amd64 or arm64 required)." ;;
 esac
+case "${AWG_ENABLE}" in 0|1|"") ;; *) die "AWG_ENABLE must be 0 or 1." ;; esac
+case "${RU_BYPASS}" in 0|1|"") ;; *) die "RU_BYPASS must be 0 or 1." ;; esac
+if [[ -n "${AWG_PORT}" ]]; then
+    [[ "${AWG_PORT}" =~ ^[1-9][0-9]{3,4}$ ]] && (( AWG_PORT >= 1024 && AWG_PORT <= 65535 )) \
+        || die "AWG_PORT must be a UDP port from 1024 to 65535."
+fi
+if [[ -n "${AWG_MTU}" && "${AWG_MTU}" != auto ]]; then
+    [[ "${AWG_MTU}" =~ ^1[0-9]{3}$ ]] && (( AWG_MTU >= 1280 && AWG_MTU <= 1420 )) \
+        || die "AWG_MTU must be auto or a safe MTU between 1280 and 1420."
+fi
 migrate_old_layout
 # --import: the state of the old server is validated and put in place here, before any
 # state is read below (a new server then continues as a new node with the same secrets).
 if [[ -n "${NODE_IMPORT_FILE}" ]]; then import_node "${NODE_IMPORT_FILE}"; fi
 load_ports
-[[ "${HY2_PORT}" =~ ^[0-9]{1,5}$ ]] && (( HY2_PORT >= 1 && HY2_PORT <= 65535 )) \
+[[ "${HY2_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( HY2_PORT >= 1 && HY2_PORT <= 65535 )) \
     || die "HY2_PORT must be a number from 1 to 65535."
-[[ "${REALITY_PORT}" =~ ^[0-9]{1,5}$ ]] && (( REALITY_PORT >= 1 && REALITY_PORT <= 65535 )) \
+[[ "${REALITY_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( REALITY_PORT >= 1 && REALITY_PORT <= 65535 )) \
     || die "REALITY_PORT must be a number from 1 to 65535."
 [[ "${REALITY_ENABLE}" == "0" || "${REALITY_ENABLE}" == "1" ]] || die "REALITY_ENABLE must be 0 or 1."
 [[ "${SCANNER_BLOCK}" == "0" || "${SCANNER_BLOCK}" == "1" ]] || die "SCANNER_BLOCK must be 0 or 1."
 [[ "${TT_ENABLE}" == "0" || "${TT_ENABLE}" == "1" ]] || die "TT_ENABLE must be 0 or 1."
-[[ "${TT_PORT}" =~ ^[0-9]{1,5}$ ]] && (( TT_PORT >= 1 && TT_PORT <= 65535 )) \
+[[ "${TT_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( TT_PORT >= 1 && TT_PORT <= 65535 )) \
     || die "TT_PORT must be a number from 1 to 65535."
-[[ "${PANEL_PORT}" =~ ^[0-9]{1,5}$ ]] && (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) \
+[[ "${PANEL_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) \
     || die "PANEL_PORT must be a number from 1 to 65535."
 [[ -z "${PANEL_VPN}" || "${PANEL_VPN}" == "0" || "${PANEL_VPN}" == "1" ]] || die "PANEL_VPN must be 0 or 1."
-if [[ "${TT_ENABLE}" == "1" ]] && (( TT_PORT == HY2_PORT || TT_PORT == REALITY_PORT )); then
-    die "TT_PORT must differ from HY2_PORT and REALITY_PORT (TrustTunnel uses both TCP and UDP)."
-fi
 [[ "${REALITY_FP}" =~ ^[a-z0-9]+$ ]] || die "REALITY_FP must be a fingerprint name, for example chrome or firefox."
 load_candidates
 [[ -z "${REALITY_SNI}" || "${REALITY_SNI}" =~ ${DOMAIN_RE} ]] || die "REALITY_SNI must be a domain name."
@@ -66,6 +73,12 @@ load_node_name
 # A node that already works is never rebooted by a re-run (clients would drop).
 NODE_EXISTED=0
 if [[ -s "${HY2_STATE}" || -s "${XRAY_STATE}" || -s "${TT_STATE}" ]]; then NODE_EXISTED=1; fi
+# An upgrade or import of a legacy node keeps its current routing and ports.
+if [[ -z "${RU_BYPASS}" ]]; then RU_BYPASS=$(( 1 - NODE_EXISTED )); fi
+if [[ -z "${AWG_ENABLE}" && ! -f "${AWG_STATE}" ]]; then
+    AWG_ENABLE=0
+    if (( NODE_EXISTED == 0 )) && [[ -c /dev/net/tun ]]; then AWG_ENABLE=auto; fi
+fi
 # A server that only received an imported node is a new server (no clients are connected to it).
 if (( IMPORT_FRESH == 1 )); then NODE_EXISTED=0; fi
 if (( NODE_EXISTED == 1 )); then
@@ -80,27 +93,27 @@ if [[ -n "${H_PORT}" && "${H_PORT}" != "${HY2_PORT}" ]]; then
     info "The node is already configured on port ${H_PORT}/UDP; using it."
     HY2_PORT="${H_PORT}"
 fi
-PORT_BUSY=""
-while IFS= read -r line; do
-    if [[ -n "${line}" && "${line}" != *'"hysteria"'* ]]; then PORT_BUSY="${line}"; fi
-done < <(ss -Hulpn "sport = :${HY2_PORT}" 2>/dev/null || true)
-[[ -z "${PORT_BUSY}" ]] || die "UDP port ${HY2_PORT} is already used by another program: ${PORT_BUSY}"
-ok "UDP port ${HY2_PORT} is free for Hysteria"
-if [[ "${REALITY_ENABLE}" == "1" ]]; then
-    PORT_BUSY=""
-    while IFS= read -r line; do
-        if [[ -n "${line}" && "${line}" != *'"xray"'* ]]; then PORT_BUSY="${line}"; fi
-    done < <(ss -Htlpn "sport = :${REALITY_PORT}" 2>/dev/null || true)
-    [[ -z "${PORT_BUSY}" ]] || die "TCP port ${REALITY_PORT} is already used by another program: ${PORT_BUSY}
-  Free it, or install without VLESS Reality:  REALITY_ENABLE=0 bash $0"
-    ok "TCP port ${REALITY_PORT} is free for VLESS Reality"
+# Pick a fallback only for defaults on a brand new node. A saved, imported
+# or explicitly requested endpoint must never move behind the user's back.
+if (( NODE_EXISTED || IMPORTED )); then HY2_PORT_GIVEN=1; REALITY_PORT_GIVEN=1; TT_PORT_GIVEN=1; PANEL_PORT_GIVEN=1; fi
+if [[ "${TT_ENABLE}" == 1 ]]; then
+    if (( TT_PORT == HY2_PORT )) && [[ -n "${TT_PORT_GIVEN}" && -z "${HY2_PORT_GIVEN}" ]]; then
+        pick_port HY2_PORT udp hysteria "" "${TT_PORT}"
+    fi
+    if [[ "${REALITY_ENABLE}" == 1 && "${TT_PORT}" == "${REALITY_PORT}" && -n "${TT_PORT_GIVEN}" && -z "${REALITY_PORT_GIVEN}" ]]; then
+        pick_port REALITY_PORT tcp xray "" "${TT_PORT}"
+    fi
 fi
-if [[ "${TT_ENABLE}" == "1" ]]; then
-    PORT_BUSY=""
-    while IFS= read -r line; do
-        if [[ -n "${line}" && "${line}" != *'"trusttunnel_end'* ]]; then PORT_BUSY="${line}"; fi
-    done < <(ss -Htulpn "sport = :${TT_PORT}" 2>/dev/null || true)
-    [[ -z "${PORT_BUSY}" ]] || die "port ${TT_PORT} (TCP/UDP) is already used by another program: ${PORT_BUSY}
-  Free it, pick another one (TT_PORT=...), or install without TrustTunnel:  TT_ENABLE=0 bash $0"
-    ok "Port ${TT_PORT} TCP+UDP is free for TrustTunnel"
+pick_port HY2_PORT udp hysteria "${HY2_PORT_GIVEN}" ""
+if [[ "${REALITY_ENABLE}" == 1 ]]; then pick_port REALITY_PORT tcp xray "${REALITY_PORT_GIVEN}" ""; fi
+if [[ "${TT_ENABLE}" == 1 ]]; then
+    RESERVED="${HY2_PORT}"
+    if [[ "${REALITY_ENABLE}" == 1 ]]; then RESERVED+=" ${REALITY_PORT}"; fi
+    pick_port TT_PORT both trusttunnel_end "${TT_PORT_GIVEN}" "${RESERVED}"
+fi
+if [[ "${PANEL_ENABLE}" == 1 ]]; then
+    RESERVED=""
+    if [[ "${REALITY_ENABLE}" == 1 ]]; then RESERVED+=" ${REALITY_PORT}"; fi
+    if [[ "${TT_ENABLE}" == 1 ]]; then RESERVED+=" ${TT_PORT}"; fi
+    pick_port PANEL_PORT tcp veiltrium-panel "${PANEL_PORT_GIVEN}" "${RESERVED}"
 fi

@@ -2,7 +2,7 @@
 # Project identification for people (terminal and install log only; never written
 # into a server config). Client apps show the node as "Veiltrium-<NODE_NAME>" (LABEL).
 banner() {
-    printf '\nVeiltrium %s\nSecure Multi-Protocol VPN Deployment\nHysteria2 | VLESS Reality | TrustTunnel\n' "${SCRIPT_VERSION}"
+    printf '\nVeiltrium %s\nSecure Multi-Protocol VPN Deployment\nHysteria2 | VLESS Reality | TrustTunnel | AmneziaWG\n' "${SCRIPT_VERSION}"
 }
 LIGHT=0   # 1 in the maintenance modes: no install log
 step() { printf '\n\033[1;36m[%s/%s] %s\033[0m\n' "$1" "${TOTAL_STEPS}" "$2"; }

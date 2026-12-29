@@ -14,6 +14,11 @@ standby_fingerprint() {
         printf '%s\n' vt-state-1 hysteria "${H_AUTH}" "${H_PASSWORD}" "${H_SNI}" "${HY2_PORT}" "${H_MASQ}" "${hc}"
         printf '%s\n' reality "${R_SITE}" "${REALITY_PORT}" "${R_PRIV}" "${R_PUB}" "${R_UUID}" "${R_SID}"
         printf '%s\n' trusttunnel "${T_USER}" "${T_PASS}" "${T_SNI}" "${TT_PORT}" "${tc}"
+        if [[ -s "${AWG_STATE}" ]]; then
+            printf '%s\n' amneziawg
+            # The physical interface names and measured MTU belong to this VPS.
+            jq -cS 'del(.network.uplink,.network.uplink6,.network.mtu,.network.fixed_mtu)' "${AWG_STATE}" | sha256sum
+        fi
         for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
             printf '%s\n' client "${CL_NAMES[i]}" "${CL_UUID[i]}" "${CL_HPASS[i]}" "${CL_TPASS[i]}" \
                 "${CL_LIMIT[i]:-}" "${CL_EXPIRES[i]:-}" "${CL_RESET[i]:-none}" "${CL_STATE[i]:-active}" "${CL_REASON[i]:-}"

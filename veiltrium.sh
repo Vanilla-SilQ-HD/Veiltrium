@@ -4,7 +4,7 @@
 #  https://github.com/Vanilla-SilQ-HD/Veiltrium
 #
 #  veiltrium.sh: self-contained, hardened installer for Hysteria 2,
-#  VLESS Reality (Xray) and TrustTunnel on a fresh Ubuntu 26.04 server. No
+#  VLESS Reality (Xray), TrustTunnel and AmneziaWG on Ubuntu 24.04 or 26.04. No
 #  third-party panels or install scripts: only the official release binaries,
 #  SHA-256 pinned.
 #
@@ -98,7 +98,7 @@ fi
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-12-04"
+SCRIPT_VERSION="2026-12-30"
 
 # ---- Pinned versions (change only together with the checksums) -------------
 HY2_VERSION="v2.14.0"
@@ -119,6 +119,18 @@ TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae623
 PANEL_VERSION="panel-v0.1.10"
 PANEL_SHA256_AMD64="6541dda132ecd4977f6e13201fd31348749c9869b09822c05dfe4123607f6c11"
 PANEL_SHA256_ARM64="3c58e50616130cd263c31079320d9e3434427fff9afa6d63ed6c14c1c819b8b9"
+
+# The node helper is independent of the optional panel. Both are published by
+# the same component release and checked before first execution.
+AWG_VERSION="v3.1.20261221"
+NODE_SHA256_AMD64=""
+NODE_SHA256_ARM64=""
+NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
+AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
+AWG_PORT="${AWG_PORT:-}"                         # automatic high UDP port, kept across upgrades
+AWG_MTU="${AWG_MTU:-}"                           # auto from egress MTU, or an explicit safe value
+RU_BYPASS="${RU_BYPASS:-}"                       # new nodes: direct Russian routes, 0: full tunnel
+HY2_PORT_GIVEN="${HY2_PORT:+1}"
 
 # ---- Settings (can be overridden with environment variables) ---------------
 HY2_PORT="${HY2_PORT:-443}"
@@ -219,6 +231,16 @@ TRIAL_DROPIN="${TRIAL_DROPIN_DIR}/50-veiltrium-trial.conf"
 TRIAL_UNIT="veiltrium-trial-end"
 TOTAL_STEPS=13
 PANEL_BIN="/usr/local/bin/veiltrium-panel"
+AWG_STATE="${SCANNER_DIR}/amneziawg.json"
+AWG_SERVER="${SCANNER_DIR}/awg-server.json"
+AWG_UNIT="/etc/systemd/system/veiltrium-awg.service"
+AWG_STATS="/run/veiltrium-awg/traffic.json"
+RU_ROUTES="${SCANNER_DIR}/ru-routes.json"
+NODE_BIN="/usr/local/lib/veiltrium/veiltrium-node"
+NODE_TOOL=""
+AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
+AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
+RU_READY=0; RU_DATE=""
 PANEL_LIB="/usr/local/lib/veiltrium"            # the copy of this script the panel helper runs
 PANEL_ETC="/etc/veiltrium-panel"                # readable by the panel's group (the node's own state is not)
 PANEL_AUTH="${PANEL_ETC}/auth"
@@ -233,7 +255,7 @@ AUDIT_ACTION=""; AUDIT_TARGET=""; AUDIT_ROLLBACK=0   # set once a mode that chan
 # Project identification for people (terminal and install log only; never written
 # into a server config). Client apps show the node as "Veiltrium-<NODE_NAME>" (LABEL).
 banner() {
-    printf '\nVeiltrium %s\nSecure Multi-Protocol VPN Deployment\nHysteria2 | VLESS Reality | TrustTunnel\n' "${SCRIPT_VERSION}"
+    printf '\nVeiltrium %s\nSecure Multi-Protocol VPN Deployment\nHysteria2 | VLESS Reality | TrustTunnel | AmneziaWG\n' "${SCRIPT_VERSION}"
 }
 LIGHT=0   # 1 in the maintenance modes: no install log
 step() { printf '\n\033[1;36m[%s/%s] %s\033[0m\n' "$1" "${TOTAL_STEPS}" "$2"; }
@@ -470,7 +492,7 @@ HELPER_SET_RE='^set-client ([a-z0-9][a-z0-9_-]{0,31}) limit=(none|[0-9]{1,16}) e
 
 # The saved node name. Sets N_NAME (may be empty), N_SAVED (1: a choice was saved) and LABEL.
 load_node_name() {
-    N_NAME=""; N_SAVED=0; N_GLOBALPING=""; N_STANDBY=""; N_PANEL_VPN=""
+    N_NAME=""; N_SAVED=0; N_GLOBALPING=""; N_STANDBY=""; N_PANEL_VPN=""; N_RU_BYPASS=""
     if [[ -s "${NODE_ENV}" ]]; then
         # shellcheck disable=SC1090
         source "${NODE_ENV}"
@@ -485,6 +507,7 @@ load_node_name() {
     # PANEL_VPN: explicit setting, else the saved one, else on
     if [[ -z "${PANEL_VPN}" ]]; then PANEL_VPN="${N_PANEL_VPN:-1}"; fi
     [[ "${PANEL_VPN}" == "0" || "${PANEL_VPN}" == "1" ]] || PANEL_VPN=1
+    if [[ -z "${RU_BYPASS}" ]]; then RU_BYPASS="${N_RU_BYPASS}"; fi
     # STANDBY_HOSTS: explicit setting ("none" clears), else the saved list, else none
     if [[ -n "${STANDBY_HOSTS}" ]]; then N_STANDBY="${STANDBY_HOSTS}"; fi
     standby_parse "${N_STANDBY}" || die "${STANDBY_ERR}"
@@ -540,6 +563,7 @@ save_node_name() {   # $1 = 1: the name is a choice (explicit, detected or "none
         printf 'N_GLOBALPING=%q\n' "${GLOBALPING}"
         if [[ -n "${N_STANDBY}" ]]; then printf 'N_STANDBY=%q\n' "${N_STANDBY}"; fi
         printf 'N_PANEL_VPN=%q\n' "${PANEL_VPN:-1}"
+        if [[ -n "${RU_BYPASS}" ]]; then printf 'N_RU_BYPASS=%q\n' "${RU_BYPASS}"; fi
     } > "${NODE_ENV}.new"
     mv -f "${NODE_ENV}.new" "${NODE_ENV}"
     LABEL="Veiltrium${N_NAME:+-${N_NAME}}"
@@ -773,6 +797,30 @@ save_candidates() {
         rm -f "${CANDIDATES_FILE}"
     fi
     return 0
+}
+
+# $1 = variable, $2 = socket families, $3 = managed process (Linux comm),
+# $4 = fixed by user/state, $5 = other protocol ports in the same family.
+pick_port() {
+    local var="$1" family="$2" owner="$3" fixed="$4" reserved=" $5 "
+    local port="${!var}" opts listeners l conflict attempt
+    case "${family}" in tcp) opts=-Htlpn ;; udp) opts=-Hulpn ;; both) opts=-Htulpn ;; *) return 1 ;; esac
+    for (( attempt=0; attempt<64; attempt++ )); do
+        conflict=""
+        if [[ "${reserved}" == *" ${port} "* ]]; then conflict="another configured service"; fi
+        listeners="$(ss "${opts}" "sport = :${port}")" || die "Cannot check listening sockets for ${var}."
+        while IFS= read -r l; do
+            if [[ -n "${l}" && ( "${l}" != *"\"${owner}\""* || -z "${fixed}" ) ]]; then conflict="a running process"; fi
+        done <<<"${listeners}"
+        if [[ -z "${conflict}" ]]; then
+            if (( attempt )); then info "${var}=${!var} is busy. Selected free port ${port}."; fi
+            printf -v "${var}" '%s' "${port}"
+            return 0
+        fi
+        if [[ -n "${fixed}" ]]; then die "${var}=${port} conflicts with ${conflict}. Free it or choose a different port."; fi
+        port=$(( 10000 + RANDOM % 20000 ))
+    done
+    die "Cannot find a free port. Set ${var} explicitly."
 }
 
 cert_sha256() {   # hex SHA-256 of the certificate (pinSHA256 for Hysteria clients)
@@ -1246,6 +1294,18 @@ for t in "${D}"/*/; do
         echo "veiltrium-recover: could not restore all ${name} files (disk full?); will retry" >&2
         continue
     fi
+    if [[ "${name}" == amneziawg ]]; then
+        # The old rules and service credential have been restored together.
+        systemctl daemon-reload
+        if [[ "${mode}" != --boot ]]; then
+            nft -f /etc/nftables.conf || continue
+        fi
+        if [[ -f "${t}/disable" ]]; then
+            systemctl disable veiltrium-awg.service >/dev/null 2>&1
+        else
+            systemctl enable veiltrium-awg.service >/dev/null 2>&1
+        fi
+    fi
     while IFS= read -r svc; do
         if [[ -f "${t}/disable" ]]; then
             systemctl disable "${svc}" >/dev/null 2>&1
@@ -1278,7 +1338,7 @@ install_recover() {
 [Unit]
 Description=Restore settings of an interrupted Veiltrium change
 After=local-fs.target
-Before=nftables.service hysteria-server.service xray.service trusttunnel.service
+Before=nftables.service hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
 ConditionPathExistsGlob=${TXN_DIR}/*/pending
 
 [Service]
@@ -1315,6 +1375,7 @@ txn_begin() {   # $1 name, $2 service, $3... files the change may replace
         fi
     done
     printf '%s\n' "${svc}" > "${d}/services"
+    if [[ "${name}" == amneziawg && ! -s "${AWG_SERVER}" ]]; then had=0; fi
     if (( had == 0 )); then : > "${d}/disable"; fi   # nothing existed before: restoring means "off"
     sync
     printf '%s\n' "$$" > "${d}/pending"
@@ -1836,6 +1897,7 @@ build_report() {
     if [[ "${MODE}" == "diagnose" && -s "${TMPD}/russia.json" ]]; then russia_file="${TMPD}/russia.json"; fi
     jq -n --arg now "$(date -u +%FT%TZ)" --arg version "${SCRIPT_VERSION}" --arg mode "${MODE}" \
         --arg server "${PUBLIC_IP:-}" --arg label "${LABEL}" --arg n_clients "${#CL_NAMES[@]}" --arg standby "${N_STANDBY}" \
+        --argjson awg "$(awg_status_json)" --argjson routing "$(routing_json)" \
         --arg h_auth "${H_AUTH:-}" \
         --arg r_enabled "${REALITY_ENABLE}" --arg r_site "${R_SITE:-}" --arg r_port "${REALITY_PORT}" \
         --arg r_vps "${REALITY_VPS:-untested}" --arg r_fallback "${RP_FALLBACK:-untested}" \
@@ -1876,7 +1938,7 @@ build_report() {
               certificate_sha256: $t_cert_sha,
               h2: proof($t_h2; $t_mts_h2), h3: proof($t_h3; $t_mts_h3)
             } else {enabled: false} end),
-          reachable_from_russia: $russia,
+          amneziawg: $awg, routing: $routing, reachable_from_russia: $russia,
           changes: ($changes | lines), links_to_update: ($links | lines), rollbacks: ($rollbacks | lines)
         }'
 }
@@ -2088,6 +2150,11 @@ client_sub_b64() {
 # the Hysteria 2 and VLESS Reality outbounds with the standby ones, a urltest group "auto",
 # a selector "proxy" (default auto), DNS over HTTPS through the proxy, sniffing and DNS hijack.
 client_singbox_profile_json() {
+    if (( RU_READY )); then client_singbox_full_json "$1" | singbox_routes
+    else client_singbox_full_json "$1"; fi
+}
+
+client_singbox_full_json() {
     local jauth i objs=() tags=()
     client_creds "$1"
     jauth="$(json_escape "${CC_AUTH}")"
@@ -2101,8 +2168,8 @@ client_singbox_profile_json() {
             objs+=("$(vless_outbound_text "${STANDBY[i]}" "reality-standby$(( i + 1 ))" "${CC_UUID}")"); tags+=("reality-standby$(( i + 1 ))")
         done
     fi
-    jq -n --argjson ob "$(json_objects_text "${objs[@]}")" '
-        $ARGS.positional as $tags |
+    json_objects_text "${objs[@]}" | jq '
+        . as $ob | $ARGS.positional as $tags |
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
          inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true, stack: "mixed"}],
@@ -2126,11 +2193,18 @@ write_if_changed() {
 # client has neither (stale files are removed).
 write_client_bundle() {
     if client_is_disabled "$2"; then
-        rm -f "$1.sub" "$1.singbox.json"
+        remove_bundles "$1"
         return 0
     fi
     write_if_changed "$1.sub" "$(client_sub_b64 "$2")"
-    write_if_changed "$1.singbox.json" "$(client_singbox_profile_json "$2")" $'\n'
+    if (( RU_READY )); then
+        profile_file "$1.singbox.full.json" client_singbox_full_json "$2"
+        profile_file "$1.singbox.json" singbox_routes < "$1.singbox.full.json"
+    else
+        profile_file "$1.singbox.json" client_singbox_full_json "$2"
+        rm -f "$1.singbox.full.json"
+    fi
+    write_tunnel_profiles "$1" "$2" "${3:-}"
     return 0
 }
 
@@ -2142,6 +2216,16 @@ phones_section_text() {
         files="   (This client is disabled: it has no subscription and no sing-box profile.)"
     else
         files="   Files: $1.singbox.json (sing-box profile), $1.sub (subscription)."
+        if (( AWG_ACTIVE )); then
+            files+=$'\n'"   AmneziaWG 3.1: $1.awg.conf (full tunnel, QR available). One device per client."
+        fi
+        if [[ -n "${3:-}" && -s "${TT_DIR}/cert.pem" ]]; then files+=$'\n'"   TrustTunnel CLI: $1.tt.toml (full tunnel)."; fi
+        if (( RU_READY )); then
+            files+=$'\n'"   Direct RU routes (RIPEstat, ${RU_DATE}) in $1.singbox.json. Full tunnel: $1.singbox.full.json."
+            if (( AWG_ACTIVE )); then files+=$'\n'"   AmneziaWG desktop: $1.awg.ru.conf (IP ranges only, many routes)."; fi
+            if [[ -n "${3:-}" && -s "${TT_DIR}/cert.pem" ]]; then files+=$'\n'"   TrustTunnel CLI with direct RU routes: $1.tt.ru.toml."; fi
+            files+=$'\n'"   Direct connections disclose your own IP. Reimport to update routes. Links and subscriptions carry no routing policy."
+        fi
     fi
     cat <<EOF
 ${num}) Phones and apps
@@ -2248,7 +2332,7 @@ EOF
     else
         foot="Revoke this client on the server:  bash veiltrium.sh --remove-client ${name}"
     fi
-    phones_text="$(phones_section_text "${file%.txt}" "${name}")"
+    phones_text="$(phones_section_text "${file%.txt}" "${name}" "$2")"
     cat <<EOF
 ${dis_text}Veiltrium connection details: node ${LABEL}, client ${name} ($(date '+%Y-%m-%d %H:%M %Z'))
 Keep this secret: the links and configs contain passwords and keys.
@@ -2314,7 +2398,12 @@ write_client_files() {
     tt_standby_links "${T_USER}" "${TT_URL}"
     client_details main "${TT_URL}" "${CLIENT_FILE}" > "${CLIENT_FILE}.new"
     mv -f "${CLIENT_FILE}.new" "${CLIENT_FILE}"
-    write_client_bundle "${CLIENT_FILE%.txt}" main
+    write_client_bundle "${CLIENT_FILE%.txt}" main "${TT_URL}"
+    if (( RU_READY && AWG_ACTIVE )); then
+        profile_file "${VT_ROOT_DIR}/ru-ip-list.json" amnezia_exclusions
+    else
+        rm -f "${VT_ROOT_DIR}/ru-ip-list.json"
+    fi
     if (( ${#CL_NAMES[@]} )); then install -d -m 700 "${CLIENT_FILES_DIR}"; fi
     for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
         tt=""
@@ -2336,17 +2425,12 @@ write_client_files() {
         install -m 600 /dev/null "${f}.new"
         client_details "${CL_NAMES[i]}" "${tt}" "${f}" > "${f}.new"
         mv -f "${f}.new" "${f}"
-        write_client_bundle "${f%.txt}" "${CL_NAMES[i]}"
+        write_client_bundle "${f%.txt}" "${CL_NAMES[i]}" "${tt}"
     done
-    for f in "${CLIENT_FILES_DIR}"/*.txt; do
+    for f in "${CLIENT_FILES_DIR}"/*.{txt,sub,singbox.json,singbox.full.json,awg.conf,awg.ru.conf,tt.toml,tt.ru.toml}; do
         [[ -f "${f}" ]] || continue
-        n="${f##*/}"; n="${n%.txt}"
-        if [[ -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
-    done
-    for f in "${CLIENT_FILES_DIR}"/*.sub "${CLIENT_FILES_DIR}"/*.singbox.json; do
-        [[ -f "${f}" ]] || continue
-        n="${f##*/}"; n="${n%.sub}"; n="${n%.singbox.json}"
-        if [[ -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
+        n="${f##*/}"; n="${n%%.*}"
+        if [[ "${n}" =~ ${CLIENT_RE} && -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
     done
     return 0
 }
@@ -2491,6 +2575,11 @@ standby_fingerprint() {
         printf '%s\n' vt-state-1 hysteria "${H_AUTH}" "${H_PASSWORD}" "${H_SNI}" "${HY2_PORT}" "${H_MASQ}" "${hc}"
         printf '%s\n' reality "${R_SITE}" "${REALITY_PORT}" "${R_PRIV}" "${R_PUB}" "${R_UUID}" "${R_SID}"
         printf '%s\n' trusttunnel "${T_USER}" "${T_PASS}" "${T_SNI}" "${TT_PORT}" "${tc}"
+        if [[ -s "${AWG_STATE}" ]]; then
+            printf '%s\n' amneziawg
+            # The physical interface names and measured MTU belong to this VPS.
+            jq -cS 'del(.network.uplink,.network.uplink6,.network.mtu,.network.fixed_mtu)' "${AWG_STATE}" | sha256sum
+        fi
         for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
             printf '%s\n' client "${CL_NAMES[i]}" "${CL_UUID[i]}" "${CL_HPASS[i]}" "${CL_TPASS[i]}" \
                 "${CL_LIMIT[i]:-}" "${CL_EXPIRES[i]:-}" "${CL_RESET[i]:-none}" "${CL_STATE[i]:-active}" "${CL_REASON[i]:-}"
@@ -2582,7 +2671,7 @@ step_mark() {
 # 127.0.0.1: lifetime totals of the process). A restart resets them, so they are read every 5 minutes
 # (veiltrium-traffic.timer) and right before a restart, and added to TRAFFIC_FILE (root only):
 #   {schema, since, updated_at,
-#    clients: {NAME: {up, down, last_seen, by_protocol: {hysteria2|vless|trusttunnel: {up, down}}}},
+#    clients: {NAME: {up, down, last_seen, by_protocol: {hysteria2|vless|trusttunnel|amneziawg: {up, down}}}},
 #    daily:   {YYYY-MM-DD: {NAME: {up, down}}}      (the last 90 days),
 #    tt_raw:  {NAME: {up, down}}}                   (the last TrustTunnel totals, to get deltas)
 # up = from the client, down = to the client. No secrets and no client addresses are stored.
@@ -2683,15 +2772,18 @@ TRAFFIC_MERGE_JQ='
 def num: (if type == "number" then . elif type == "string" then (tonumber? // 0) else 0 end) | if . > 0 then floor else 0 end;
 def ud($a; $b): {up: (($a.up | num) + ($b.up | num)), down: (($a.down | num) + ($b.down | num))};
 def known: with_entries(select(.key | IN($known[])));
+def snapshot($latest; $prev):
+    def delta($v; $p): ($v|num) as $n | ($p|num) as $base | if $n >= $base then $n-$base else $n end;
+    if $latest == null then {raw: $prev, delta: {}} else
+      ($latest | known | map_values({up:(.up|num), down:(.down|num)})) as $raw
+      | {raw:$raw, delta:($raw | with_entries(.value as $v | ($prev[.key] // {}) as $p |
+            .value = {up:delta($v.up; $p.up), down:delta($v.down; $p.down)}))}
+    end;
 ($cur | if type == "object" then . else {} end) as $c
-| ($c.tt_raw // {}) as $raw
-| (if $t == null then {} else
-    ($t | known | with_entries(.value as $v | ($raw[.key] // {}) as $p
-        | .value = {up: (if ($v.up | num) >= ($p.up | num) then ($v.up | num) - ($p.up | num) else ($v.up | num) end),
-                    down: (if ($v.down | num) >= ($p.down | num) then ($v.down | num) - ($p.down | num) else ($v.down | num) end)}))
-  end) as $tdelta
-| (if $t == null then $raw else ($t | known | map_values({up: (.up | num), down: (.down | num)})) end) as $newraw
-| {hysteria2: (($h // {}) | known), vless: (($x // {}) | known), trusttunnel: $tdelta} as $protos
+| snapshot($t; ($c.tt_raw // {})) as $tt
+| ($ARGS.named.awg // {}) as $a
+| snapshot($a.clients; (if $a.instance != null and $a.instance != $c.awg_instance then {} else ($c.awg_raw // {}) end)) as $aw
+| {hysteria2: (($h // {}) | known), vless: (($x // {}) | known), trusttunnel: $tt.delta, amneziawg: $aw.delta} as $protos
 | (reduce ($protos | to_entries[]) as $p ({};
     reduce ($p.value | to_entries[]) as $e (.;
         if ($e.value.up | num) + ($e.value.down | num) == 0 then . else .[$e.key] = ud(.[$e.key]; $e.value) end))) as $delta
@@ -2715,7 +2807,7 @@ def known: with_entries(select(.key | IN($known[])));
     | if ($delta | length) > 0 then .[$today] = (reduce ($delta | to_entries[]) as $e ((.[$today] // {}); .[$e.key] = ud(.[$e.key]; $e.value))) else . end
     | with_entries(select(.key >= $cutoff and (.value | length) > 0))) as $daily
 | {schema: "veiltrium-traffic/1", since: ($c.since // $now), updated_at: $now,
-   clients: $clients, daily: $daily, tt_raw: $newraw}'
+   clients: $clients, daily: $daily, tt_raw: $tt.raw, awg_raw: $aw.raw, awg_instance: ($a.instance // $c.awg_instance)}'
 
 # Reads the counters once and adds them to TRAFFIC_FILE. Under its own lock (the timer and an
 # install may meet); never fails: a node without counters, or an endpoint that does not answer,
@@ -2729,19 +2821,23 @@ traffic_collect() {
     return 0
 }
 traffic_collect_locked() {
-    local h x t cur="{}" now today cutoff known new periods
+    local h x t awg="" cur="{}" now today cutoff known new periods
     traffic_state
-    [[ -n "${TS_H_PORT}${TS_R_PORT}${TS_T_PORT}" ]] || return 0
+    if [[ -s "${AWG_STATS}" ]]; then
+        awg="$(jq -ce 'select((.instance|type)=="string" and (.clients|type)=="object")
+            | {instance,clients:(.clients|map_values({up,down}))}' "${AWG_STATS}" 2>/dev/null || true)"
+    fi
+    [[ -n "${TS_H_PORT}${TS_R_PORT}${TS_T_PORT}${awg}" ]] || return 0
     h="$(traffic_fetch_hysteria)"; x="$(traffic_fetch_xray)"; t="$(traffic_fetch_trusttunnel)"
-    [[ -n "${h}${x}${t}" ]] || return 0
+    [[ -n "${h}${x}${t}${awg}" ]] || return 0
     cur="$(traffic_read_file)"
     now="$(date -u +%FT%TZ)"; today="${now%%T*}"
     cutoff="$(date -u -d "${TRAFFIC_KEEP_DAYS} days ago" +%F)"
     known="$(traffic_known_names | jq -R -s -c 'split("\n") | map(select(length > 0))')"
     periods="$(client_periods_json "${today}")"
-    new="$(jq -n --argjson cur "${cur}" --argjson h "${h:-null}" --argjson x "${x:-null}" --argjson t "${t:-null}" \
+    new="$(jq -n --slurpfile history <(printf '%s' "${cur}") --argjson awg "${awg:-null}" --argjson h "${h:-null}" --argjson x "${x:-null}" --argjson t "${t:-null}" \
         --argjson known "${known}" --argjson periods "${periods}" --arg now "${now}" --arg today "${today}" --arg cutoff "${cutoff}" \
-        "${TRAFFIC_MERGE_JQ}")" || return 0
+        '$history[0] as $cur | '"${TRAFFIC_MERGE_JQ}")" || return 0
     traffic_write_file "${new}"
     return 0
 }
@@ -2776,7 +2872,7 @@ traffic_edit() {
 }
 # A removed client's counters go with it (a new client of the same name starts at zero).
 traffic_forget() {   # $1 = client name
-    traffic_edit 'del(.clients[$n]) | .daily |= map_values(del(.[$n])) | .tt_raw |= del(.[$n])' --arg n "$1"
+    traffic_edit 'del(.clients[$n]) | .daily |= map_values(del(.[$n])) | .tt_raw |= del(.[$n]) | .awg_raw |= del(.[$n])' --arg n "$1"
 }
 # All counters to zero (the TrustTunnel baseline stays, or its lifetime totals would count again).
 traffic_reset() {
@@ -2789,12 +2885,12 @@ traffic_doc() {
     local known cur
     known="$(traffic_known_names | jq -R -s -c 'split("\n") | map(select(length > 0))')"
     cur="$(traffic_read_file)"
-    jq -n --argjson cur "${cur}" --argjson known "${known}" '
-        ($cur.clients // {}) as $c
+    jq --argjson known "${known}" '
+        . as $cur | ($cur.clients // {}) as $c
         | ($known | map({key: ., value: ($c[.] // {up: 0, down: 0, last_seen: null, by_protocol: {}})}) | from_entries) as $clients
         | {schema: "veiltrium-traffic/1", since: ($cur.since // null), updated_at: ($cur.updated_at // null),
            totals: {up: ([$clients[].up] | add // 0), down: ([$clients[].down] | add // 0)},
-           clients: $clients, daily: ($cur.daily // {})}'
+           clients: $clients, daily: ($cur.daily // {})}' <<<"${cur}"
 }
 traffic_client_json() {   # $1 = client name -> {up, down, last_seen, by_protocol}
     traffic_doc | jq -c --arg n "$1" '.clients[$n] // {up: 0, down: 0, last_seen: null, by_protocol: {}}'
@@ -2824,10 +2920,10 @@ traffic_show() {
         printf '  %-24s %-12s %-12s %s\n' "${name}" "$(bytes_h "${up}")" "$(bytes_h "${down}")" "${seen}"
     done < <(jq -r '.clients | to_entries | sort_by(.key) | .[] | [.key, .value.up, .value.down, (.value.last_seen // "-")] | @tsv' <<<"${doc}")
     printf '  %-24s %-12s %-12s\n' total "$(bytes_h "$(jq -r '.totals.up' <<<"${doc}")")" "$(bytes_h "$(jq -r '.totals.down' <<<"${doc}")")"
-    if [[ -z "${TS_H_PORT}" && -z "${TS_R_PORT}" && -z "${TS_T_PORT}" ]]; then
+    if [[ -z "${TS_H_PORT}" && -z "${TS_R_PORT}" && -z "${TS_T_PORT}" && ! -s "${AWG_STATS}" ]]; then
         info "No counters are running on this node yet: run the installer once (bash $0) to enable them."
     else
-        info "Counters: Hysteria $([[ -n "${TS_H_PORT}" ]] && echo on || echo off), VLESS Reality $([[ -n "${TS_R_PORT}" ]] && echo on || echo off), TrustTunnel $([[ -n "${TS_T_PORT}" ]] && echo on || echo off); read every 5 minutes."
+        info "Counters: Hysteria $([[ -n "${TS_H_PORT}" ]] && echo on || echo off), VLESS Reality $([[ -n "${TS_R_PORT}" ]] && echo on || echo off), TrustTunnel $([[ -n "${TS_T_PORT}" ]] && echo on || echo off), AmneziaWG $([[ -s "${AWG_STATS}" ]] && echo on || echo off); read every 5 minutes."
     fi
     return 0
 }
@@ -2859,66 +2955,70 @@ traffic_endpoints_check() {
 # standby_links, standby_outbounds (outbounds + a urltest group) and a longer awg_group.
 # subscription_base64 (string) and singbox_profile (object) are null for a disabled client.
 client_json() {
-    local vless="" i hy_sb='[]' vless_sb='[]' tt_sb='[]' sb='[]' sub_b64="" profile=null
-    if ! client_is_disabled "$1"; then
-        sub_b64="$(client_sub_b64 "$1")"
-        profile="$(client_singbox_profile_json "$1" | jq -c .)"
-    fi
+    local b="${TMPD}/export-client" sub_b64="" disabled=0
+    local config=/dev/null direct=/dev/null tt=/dev/null tt_ru=/dev/null ipfile=/dev/null
+    local -a extras=()
     client_creds "$1"
-    if [[ -n "${R_SITE}" ]]; then vless="$(vless_link "${CC_UUID}")"; fi
-    if (( ${#STANDBY[@]} )); then
-        sb="$(jq -nc '$ARGS.positional' --args "${STANDBY[@]}")"
-        hy_sb="$(for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
-            hy2_link "${CC_USER}" "${CC_PASS}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))"; printf '\n'; done \
-            | jq -R -s -c 'split("\n") | map(select(length > 0))')"
-        if [[ -n "${vless}" ]]; then
-            vless_sb="$(for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
-                vless_link "${CC_UUID}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))"; printf '\n'; done \
-                | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+    # A single source for the CLI, the web panel and the downloaded profiles.
+    # Large CIDR lists and private keys never go in the process argument list.
+    profile_file "${b}.json" client_singbox_full_json "$1"
+    profile_file "${b}.links" client_sub_links "$1"
+    if client_is_disabled "$1"; then
+        disabled=1
+    else
+        sub_b64="$(client_sub_b64 "$1")"
+        write_tunnel_profiles "${b}" "$1" "$2"
+        if (( AWG_ACTIVE )); then config="${b}.awg.conf"; fi
+        if [[ -s "${b}.tt.toml" ]]; then tt="${b}.tt.toml"; fi
+        if (( RU_READY )); then
+            profile_file "${b}.direct" singbox_routes < "${b}.json"
+            extras+=(--slurpfile split "${b}.direct")
+            if (( AWG_ACTIVE )); then
+                direct="${b}.awg.ru.conf"
+                profile_file "${b}.ips" amnezia_exclusions
+                ipfile="${b}.ips"
+            fi
+            if [[ -s "${b}.tt.ru.toml" ]]; then tt_ru="${b}.tt.ru.toml"; fi
         fi
-        if [[ -n "${3:-}" ]]; then tt_sb="$(printf '%s\n' "$3" | jq -R -s -c 'split("\n") | map(select(length > 0))')"; fi
     fi
     jq -n --arg name "$1" --arg created "${CC_CREATED}" --arg label "${LABEL}" --arg server "${HOST}" \
-        --arg hy_link "$(hy2_link "${CC_USER}" "${CC_PASS}")" --arg auth "${CC_AUTH}" --arg hy_sni "${HY2_SNI}" \
-        --argjson hy_port "${HY2_PORT}" --arg pk "${PK_SHA}" --arg cert "${CERT_SHA}" \
-        --arg vless "${vless}" --arg uuid "${CC_UUID}" --arg r_site "${R_SITE}" --argjson r_port "${REALITY_PORT}" \
-        --arg fp "${REALITY_FP}" --arg pbk "${R_PUB}" --arg sid "${R_SID}" --arg tt "$2" \
-        --arg sub_b64 "${sub_b64}" --argjson profile "${profile}" \
-        --argjson sb "${sb}" --argjson hy_sb "${hy_sb}" --argjson vless_sb "${vless_sb}" --argjson tt_sb "${tt_sb}" \
-        --argjson lim "$(client_limits_json "$1")" \
-        --argjson traffic "$(traffic_client_json "$1")" '
-        def hy_out($s; $tag): {type: "hysteria2", tag: $tag, server: $s, server_port: $hy_port, password: $auth,
-            tls: {enabled: true, server_name: $hy_sni, insecure: false, certificate_public_key_sha256: [$pk]}};
-        def awg($s; $tag): {type: "hysteria2", tag: $tag, server: $s, server_port: $hy_port, password: $auth,
-            tls: {enabled: true, server_name: $hy_sni, certificate_public_key_sha256: [$pk]}};
-        def vless_out($s; $tag): {type: "vless", tag: $tag, server: $s, server_port: $r_port, uuid: $uuid,
-            flow: "xtls-rprx-vision", tls: {enabled: true, server_name: $r_site,
-              utls: {enabled: true, fingerprint: $fp},
-              reality: {enabled: true, public_key: $pbk, short_id: $sid}}};
-        def urltest($tag; $tags): {type: "urltest", tag: $tag, outbounds: $tags,
-            url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50};
-        def numbered($tag): [range(0; $sb | length)] | map($tag + "-standby" + (. + 1 | tostring));
-        {schema: "veiltrium-client/1", name: $name, main: ($name == "main"),
-         created: (if $created == "" then null else $created end), node_name: $label, server: $server}
-         + (if ($sb | length) > 0 then {standby: $sb} else {} end)
+        --argjson disabled "${disabled}" --arg cert "${CERT_SHA}" --slurpfile full "${b}.json" \
+        --rawfile links "${b}.links" --rawfile tt <(printf '%s' "$2") --rawfile tt_sb <(printf '%s' "${3:-}") \
+        --rawfile sub_b64 <(printf '%s' "${sub_b64}") --rawfile awg "${config}" --rawfile awg_ru "${direct}" \
+        --rawfile ttc "${tt}" --rawfile ttc_ru "${tt_ru}" --slurpfile ips "${ipfile}" \
+        --argjson routing "$(routing_json)" --argjson lim "$(client_limits_json "$1")" \
+        --argjson traffic "$(traffic_client_json "$1")" "${extras[@]}" '
+        def lines: split("\n") | map(select(length > 0));
+        def standbys($list; $links; $tag):
+            if ($list|length) < 2 then {} else
+              {standby_links: $links[1:], standby_outbounds: ($list[1:] +
+                [($full[0].outbounds[] | select(.tag=="auto") | .tag = ("Veiltrium-auto-" + $tag) | .outbounds = ($list | map(.tag)))])}
+            end;
+        $full[0].outbounds as $ob
+        | ($ob | map(select(.type=="hysteria2"))) as $hy
+        | ($ob | map(select(.type=="vless"))) as $v
+        | ($links | lines) as $all
+        | ($ARGS.named.split[0] // null) as $split
+        | {schema: "veiltrium-client/1", name: $name, main: ($name == "main"),
+           created: (if $created == "" then null else $created end), node_name: $label, server: $server}
+         + (if ($hy | length) > 1 then {standby: ($hy[1:]|map(.server))} else {} end)
          + $lim
-         + {hysteria2: ({link: $hy_link, auth: $auth, sni: $hy_sni, port: $hy_port, pin_sha256: $cert,
-           outbound: hy_out($server; "hy2"),
-           awg_group: ([awg($server; "Veiltrium")]
-             + [range(0; $sb | length) as $i | awg($sb[$i]; "Veiltrium-standby" + ($i + 1 | tostring))])}
-           + (if ($sb | length) > 0 then {standby_links: $hy_sb,
-               standby_outbounds: ([range(0; $sb | length) as $i | hy_out($sb[$i]; "hy2-standby" + ($i + 1 | tostring))]
-                 + [urltest("Veiltrium-auto-hy2"; ["hy2"] + numbered("hy2"))])} else {} end)),
-         vless: (if $vless == "" then null else ({link: $vless, sni: $r_site, port: $r_port,
-           outbound: vless_out($server; "reality")}
-           + (if ($sb | length) > 0 then {standby_links: $vless_sb,
-               standby_outbounds: ([range(0; $sb | length) as $i | vless_out($sb[$i]; "reality-standby" + ($i + 1 | tostring))]
-                 + [urltest("Veiltrium-auto-reality"; ["reality"] + numbered("reality"))])} else {} end)) end),
-         trusttunnel: (if $tt == "" then null else ({link: $tt}
-           + (if ($tt_sb | length) > 0 then {standby_links: $tt_sb} else {} end)) end),
-         subscription_base64: (if $sub_b64 == "" then null else $sub_b64 end),
-         singbox_profile: $profile,
-         traffic: $traffic}'
+         + {hysteria2: ({link: $all[0], auth: $hy[0].password, sni: $hy[0].tls.server_name, port: $hy[0].server_port, pin_sha256: $cert,
+            outbound: $hy[0],
+            awg_group: ($hy | map(.tag |= sub("^hy2"; "Veiltrium") | del(.tls.insecure)))}
+            + standbys($hy; ($all | map(select(startswith("hysteria2://")))); "hy2")),
+           vless: (if ($v|length)==0 then null else
+             ($all | map(select(startswith("vless://")))) as $vl
+             | {link:$vl[0], sni:$v[0].tls.server_name, port:$v[0].server_port, outbound:$v[0]} + standbys($v; $vl; "reality") end),
+           trusttunnel: (if $tt == "" then null else ({link: $tt}
+            + (if ($hy | length)>1 then {standby_links: ($tt_sb|lines)} else {} end)
+            + (if $ttc!="" then {config:$ttc, config_ru:(if $ttc_ru!="" then $ttc_ru else null end)} else {} end)) end),
+           subscription_base64: (if $sub_b64 == "" then null else $sub_b64 end),
+           singbox_profile: (if $disabled==1 then null else ($split // $full[0]) end),
+           traffic: $traffic}
+         + (if $split!=null then {singbox_full:$full[0]} else {} end)
+         + (if $routing.requested then {routing:$routing} else {} end)
+         + (if $awg!="" then {amneziawg:{config:$awg, config_ru:(if $awg_ru!="" then $awg_ru else null end), ip_list:($ips[0] // null)}} else {} end)'
 }
 
 # The clients of the node as JSON (no secrets).
@@ -2930,11 +3030,11 @@ clients_json() {
         for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
             printf '%s\t%s\t%s\n' "${CL_NAMES[i]}" "${CL_CREATED[i]}" "$(client_limits_json "${CL_NAMES[i]}" "${trc}")"
         done
-    } | jq -R -s --arg label "${LABEL}" --arg server "${PUBLIC_IP}" --arg auth "${H_AUTH}" \
+    } | jq -R -s --argjson awg "${AWG_ACTIVE}" --arg label "${LABEL}" --arg server "${PUBLIC_IP}" --arg auth "${H_AUTH}" \
         --argjson standby "$(jq -nc '$ARGS.positional' --args "${STANDBY[@]+"${STANDBY[@]}"}")" \
-        --argjson tr "${trc}" '
-        split("\n") | map(select(length > 0) | split("\t")) |
-        {schema: "veiltrium-clients/1", node_name: $label, server: $server, hysteria_auth: $auth, standby: $standby,
+        --slurpfile counters <(printf '%s' "${trc}") '
+        $counters[0] as $tr | split("\n") | map(select(length > 0) | split("\t")) |
+        {schema: "veiltrium-clients/1", amneziawg: ($awg==1), node_name: $label, server: $server, hysteria_auth: $auth, standby: $standby,
          clients: map({name: .[0], main: (.[0] == "main"), created: (if (.[1] // "") == "" then null else .[1] end),
             traffic: ($tr[.[0]] // {up: 0, down: 0, last_seen: null, by_protocol: {}})} + (.[2] | fromjson))}'
 }
@@ -2947,8 +3047,8 @@ client_limits_json() {
     i="$(client_index "$1")"
     if [[ -n "${i}" ]]; then st="${CL_STATE[i]:-active}"; rs="${CL_REASON[i]:-}"; lim="${CL_LIMIT[i]:-}"; ex="${CL_EXPIRES[i]:-}"; rst="${CL_RESET[i]:-none}"; fi
     if [[ -z "${trc}" ]]; then trc="$(traffic_doc | jq -c '.clients')"; fi
-    jq -nc --argjson tr "${trc}" --arg n "$1" --arg st "${st}" --arg rs "${rs}" --arg lim "${lim}" --arg ex "${ex}" --arg rst "${rst}" '
-        {state: $st, reason: (if $rs == "" then null else $rs end), limit: (if $lim == "" then null else ($lim | tonumber) end),
+    jq -nc --slurpfile counters <(printf '%s' "${trc}") --arg n "$1" --arg st "${st}" --arg rs "${rs}" --arg lim "${lim}" --arg ex "${ex}" --arg rst "${rst}" '
+        $counters[0] as $tr | {state: $st, reason: (if $rs == "" then null else $rs end), limit: (if $lim == "" then null else ($lim | tonumber) end),
          expires: (if $ex == "" then null else $ex end), reset: $rst,
          period_start: (if $lim != "" or $rst != "none" then ($tr[$n].period_start // null) else null end),
          period_bytes: (if $lim != "" or $rst != "none" then ($tr[$n].period_bytes // 0) else null end)}'
@@ -2981,7 +3081,9 @@ server_load_json() {
 # A fast overview of the node: no network tests, no secrets.
 status_json() {
     local svc st="" vh vx vt os report n scan ru tr
-    for svc in hysteria-server xray trusttunnel; do
+    local -a services=(hysteria-server xray trusttunnel)
+    if (( AWG_ACTIVE )); then services+=(veiltrium-awg); fi
+    for svc in "${services[@]}"; do
         st+="${svc}=$(systemctl is-active "${svc}" 2>/dev/null || true)"$'\n'
     done
     vh="$("${HY2_BIN}" version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
@@ -3003,6 +3105,7 @@ status_json() {
         --arg fw "$(nft list table inet veiltrium >/dev/null 2>&1 && echo 1 || echo 0)" \
         --arg server "${PUBLIC_IP}" --arg os "${os}" --arg uptime "$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)" \
         --arg reboot "$([[ -f /run/reboot-required ]] && echo 1 || echo 0)" --arg st "${st}" \
+        --argjson awg "$(awg_status_json)" --argjson routing "$(routing_json)" \
         --arg vh "${vh}" --arg vx "${vx}" --arg vt "${vt:+v${vt}}" --arg n "${n}" --arg h_auth "${H_AUTH}" \
         --arg r_site "${R_SITE}" --arg r_port "${REALITY_PORT}" --arg r_mts "$(mts_status reality "${R_SITE:-none}")" \
         --arg h_sni "${H_SNI}" --arg h_port "${HY2_PORT}" --arg h_mts "$(mts_status hysteria2 "${H_SNI:-none}")" \
@@ -3018,7 +3121,8 @@ status_json() {
          os: $os, uptime_seconds: ($uptime | tonumber), reboot_required: ($reboot == "1"),
          resources: $resources,
          services: ($st | split("\n") | map(select(length > 0) | split("=") | {key: .[0], value: .[1]}) | from_entries),
-         versions: {hysteria: $vh, xray: $vx, trusttunnel: $vt},
+         versions: {hysteria: $vh, xray: $vx, trusttunnel: $vt, amneziawg: $awg.version},
+         amneziawg: $awg, routing: $routing,
          clients: {added: ($n | tonumber), hysteria_auth: $h_auth},
          reality: (if $r_site == "" then null else {sni: $r_site, port: ($r_port | tonumber), home_network: $r_mts, home_checked_at: (if $r_at == "" then null else $r_at end)} end),
          hysteria2: {sni: $h_sni, port: ($h_port | tonumber), home_network: $h_mts, home_checked_at: (if $h_at == "" then null else $h_at end)},
@@ -3105,15 +3209,27 @@ clients_change() {
     fi
     install -d -m 700 "${CLIENTS_DIR}"
     traffic_collect   # the services restart below and lose their counters
-    txn_begin hysteria hysteria-server.service "${HY2_CONFIG}" "${HY2_STATE}" "${regs[@]}"
-    if (( HAVE_REALITY == 1 )); then txn_begin reality xray.service "${XRAY_DIR}/config.json"; fi
-    if (( HAVE_TT == 1 )); then txn_begin trusttunnel trusttunnel.service "${TT_DIR}/credentials.toml"; fi
+    local svcs=hysteria-server.service reset=""
+    local -a files=("${HY2_CONFIG}" "${HY2_STATE}" "${regs[@]}")
+    if (( HAVE_REALITY )); then svcs+=$'\n'xray.service; files+=("${XRAY_DIR}/config.json"); fi
+    if (( HAVE_TT )); then svcs+=$'\n'trusttunnel.service; files+=("${TT_DIR}/credentials.toml"); fi
+    if [[ -s "${AWG_STATE}" ]]; then
+        files+=("${AWG_STATE}" "${AWG_SERVER}")
+        if (( AWG_ACTIVE )); then svcs+=$'\n'veiltrium-awg.service; fi
+    fi
+    txn_begin clients "${svcs}" "${files[@]}"
     case "${mode}" in
         add|reset) mv -f "${TMPD}/client.env" "${reg}" ;;
         apply) for f in "${staged[@]}"; do mv -f "${TMPD}/apply/${f}" "${CLIENTS_DIR}/${f}"; done ;;
         *) rm -f "${reg}" ;;
     esac
     load_clients
+    if [[ -s "${AWG_STATE}" ]]; then
+        if [[ "${mode}" == reset ]]; then reset="${name}"; fi
+        awg_plan --enabled="${AWG_ACTIVE}" --reset "${reset}"
+        awg_save
+        load_awg
+    fi
     H_AUTH="userpass"; set_hy2_auth_main
     if [[ "${mode}" == "add" || "${mode}" == "reset" ]]; then
         i="$(client_index "${name}")"
@@ -3160,6 +3276,8 @@ clients_change() {
     if (( HAVE_REALITY == 1 )); then systemctl restart xray.service || true; fi
     if (( HAVE_TT == 1 )); then systemctl restart trusttunnel.service || true; fi
 
+    if (( AWG_ACTIVE )); then systemctl restart veiltrium-awg.service || ok=0; fi
+
     # Real clients: the main client still works, every client that should work does, every
     # client that should not (removed, disabled, the previous credentials of a reset one) does not.
     step_mark check-hysteria
@@ -3202,22 +3320,19 @@ clients_change() {
             ok=0; warn "TrustTunnel did not start"
         fi
     fi
+    if (( AWG_ACTIVE )); then
+        step_mark check-amneziawg
+        if ! awg_healthy; then ok=0; warn "AmneziaWG did not load the expected peer list"; fi
+    fi
     if (( ok == 0 )); then
-        journalctl -u hysteria-server -u xray -u trusttunnel --no-pager -n 20 || true
-        txn_restore hysteria
-        if (( HAVE_REALITY == 1 )); then txn_restore reality; fi
-        if (( HAVE_TT == 1 )); then txn_restore trusttunnel; fi
+        txn_restore clients
         alert_notify rollback "a client change did not pass the checks; the previous clients and settings were restored."
         AUDIT_ROLLBACK=1
         die "the change did not pass the checks; the previous clients and settings were restored."
     fi
-    # The registry entry belongs to the Hysteria change, committed last: if the run is cut
-    # off between the commits, the registry and Hysteria agree and a re-run rebuilds the rest.
     step_mark commit
     CLIENT_FILES_STALE=1
-    if (( HAVE_REALITY == 1 )); then txn_commit reality; fi
-    if (( HAVE_TT == 1 )); then txn_commit trusttunnel; fi
-    txn_commit hysteria
+    txn_commit clients
     if [[ "${mode}" == "remove" ]]; then traffic_forget "${name}"; fi
 
     TT_URL=""
@@ -3698,7 +3813,7 @@ export_name_ok() {
     case "$1" in
         meta|MANIFEST|hysteria/node.env|hysteria/server.crt|hysteria/server.key|reality/reality.env|\
         trusttunnel/node.env|trusttunnel/cert.pem|trusttunnel/key.pem|\
-        veiltrium/node.env|veiltrium/probe.env|veiltrium/reality-candidates) return 0 ;;
+        veiltrium/node.env|veiltrium/probe.env|veiltrium/reality-candidates|veiltrium/amneziawg.json) return 0 ;;
         clients/*.env)
             n="${1#clients/}"; n="${n%.env}"
             if [[ "${n}" =~ ${CLIENT_RE} && "${n}" != "main" ]]; then return 0; fi ;;
@@ -3716,6 +3831,7 @@ export_path() {
         trusttunnel/node.env) printf '%s' "${TT_STATE}" ;;
         trusttunnel/cert.pem) printf '%s' "${TT_DIR}/cert.pem" ;;
         trusttunnel/key.pem) printf '%s' "${TT_DIR}/key.pem" ;;
+        veiltrium/amneziawg.json) printf '%s' "${AWG_STATE}" ;;
         veiltrium/node.env) printf '%s' "${NODE_ENV}" ;;
         veiltrium/probe.env) printf '%s' "${PROBE_ENV}" ;;
         veiltrium/reality-candidates) printf '%s' "${CANDIDATES_FILE}" ;;
@@ -3774,7 +3890,7 @@ env_value_ok() {
         T_USER) [[ "${v}" =~ ^[A-Za-z0-9_-]{1,32}$ ]] ;;
         T_IPV6) [[ -z "${v}" || "${v}" == "true" || "${v}" == "false" ]] ;;
         N_NAME) [[ -z "${v}" || "${v}" =~ ${NAME_RE} ]] ;;
-        N_GLOBALPING|N_PANEL_VPN) [[ "${v}" == "0" || "${v}" == "1" ]] ;;
+        N_GLOBALPING|N_PANEL_VPN|N_RU_BYPASS) [[ "${v}" == "0" || "${v}" == "1" ]] ;;
         N_STANDBY)   # what save_node_name writes: 1-3 distinct public IPv4 addresses, comma-separated
             ( standby_parse "${v}" ) && [[ -n "${v}" && "${v}" != "none" && "${v}" =~ ^[0-9.]+(,[0-9.]+){0,2}$ ]] ;;
         PROBE_KEY) [[ "${v}" =~ ^[0-9a-f]{64}$ ]] ;;
@@ -3876,7 +3992,9 @@ export_tree_ok() {
             hysteria/node.env) env_file_ok "${f}" "H_PASSWORD H_SNI H_PORT" "H_MASQ H_AUTH H_STATS_PORT H_STATS_SECRET" || { echo "bad ${rel}"; return 1; } ;;
             reality/reality.env) env_file_ok "${f}" "R_UUID R_PRIV R_PUB R_SID R_SITE" "R_STATS_PORT R_ADMIN_UUID" || { echo "bad ${rel}"; return 1; } ;;
             trusttunnel/node.env) env_file_ok "${f}" "T_USER T_PASS T_SNI" "T_IPV6 T_STATS_PORT" || { echo "bad ${rel}"; return 1; } ;;
-            veiltrium/node.env) env_file_ok "${f}" "" "N_NAME N_GLOBALPING N_STANDBY N_PANEL_VPN" || { echo "bad ${rel}"; return 1; } ;;
+            veiltrium/node.env) env_file_ok "${f}" "" "N_NAME N_GLOBALPING N_STANDBY N_PANEL_VPN N_RU_BYPASS" || { echo "bad ${rel}"; return 1; } ;;
+            veiltrium/amneziawg.json)
+                "${NODE_TOOL:-${NODE_BIN}}" info "${f}" >/dev/null 2>&1 || { echo "bad ${rel}"; return 1; } ;;
             veiltrium/probe.env) env_file_ok "${f}" "PROBE_KEY PROBE_SERVER" "" || { echo "bad ${rel}"; return 1; } ;;
             veiltrium/reality-candidates)
                 cnt=0
@@ -3926,7 +4044,7 @@ export_node() {
     install -d -m 700 "${d}"
     for rel in hysteria/node.env hysteria/server.crt hysteria/server.key reality/reality.env \
                trusttunnel/node.env trusttunnel/cert.pem trusttunnel/key.pem \
-               veiltrium/node.env veiltrium/probe.env veiltrium/reality-candidates; do
+               veiltrium/node.env veiltrium/probe.env veiltrium/reality-candidates veiltrium/amneziawg.json; do
         if [[ -s "$(export_path "${rel}")" ]]; then files+=("${rel}"); fi
     done
     for f in "${CLIENTS_DIR}"/*.env; do
@@ -4037,6 +4155,7 @@ export_unpack() {
     done
     (cd "${dest}" && sha256sum -c --quiet --strict MANIFEST >/dev/null 2>&1) \
         || die "a file of the export was changed (checksum mismatch); nothing was changed."
+    if [[ -s "${dest}/veiltrium/amneziawg.json" ]]; then node_tool; fi
     why="$(export_tree_ok "${dest}")" || die "the export did not pass the check (${why}); nothing was changed."
     return 0
 }
@@ -4046,13 +4165,18 @@ export_unpack() {
 # Sets IMPORT_FRESH (1: no node here).
 import_identity_ok() {
     local d="$1" have=0 f
-    for f in "${HY2_STATE}" "${XRAY_STATE}" "${TT_STATE}" "${HY2_CONFIG}"; do
+    for f in "${HY2_STATE}" "${XRAY_STATE}" "${TT_STATE}" "${HY2_CONFIG}" "${AWG_STATE}"; do
         if [[ -e "${f}" ]]; then have=1; fi
     done
     IMPORT_FRESH=1
     if (( have == 0 )); then return 0; fi
     IMPORT_FRESH=0
     if [[ -s "${HY2_STATE}" && "$(env_get "${HY2_STATE}" H_PASSWORD)" == "$(env_get "${d}/hysteria/node.env" H_PASSWORD)" ]]; then
+        if [[ -s "${AWG_STATE}" ]]; then
+            [[ -f "${d}/veiltrium/amneziawg.json" ]] || die "This backup lacks the AmneziaWG identity of the installed node."
+            "${NODE_TOOL:-${NODE_BIN}}" same-node "${AWG_STATE}" "${d}/veiltrium/amneziawg.json" \
+                || die "This server already runs a different AmneziaWG node."
+        fi
         if [[ -e "${XRAY_STATE}" ]]; then
             if [[ ! -f "${d}/reality/reality.env" || "$(env_get "${XRAY_STATE}" R_UUID)" != "$(env_get "${d}/reality/reality.env" R_UUID)" ]]; then
                 die "this server already runs a different node; nothing was changed."
@@ -4088,6 +4212,9 @@ import_place() {
         import_put "${d}/trusttunnel/node.env" "${TT_STATE}" 600 ""
         import_put "${d}/trusttunnel/cert.pem" "${TT_DIR}/cert.pem" 644 trusttunnel
         import_put "${d}/trusttunnel/key.pem" "${TT_DIR}/key.pem" 640 trusttunnel
+    fi
+    if [[ -f "${d}/veiltrium/amneziawg.json" ]]; then
+        import_put "${d}/veiltrium/amneziawg.json" "${AWG_STATE}" 600 ""
     fi
     if [[ -f "${d}/veiltrium/node.env" ]]; then
         grep -v '^N_NAME=' "${d}/veiltrium/node.env" > "${d}/node.env.tmp" || true
@@ -4248,6 +4375,10 @@ qr_show() {
         fi
     done < <(qr_links "${file}")
     (( n > 0 )) || die "no links found in ${file}."
+    if (( AWG_ACTIVE )) && [[ -s "${file%.txt}.awg.conf" ]]; then
+        printf '\nAmneziaWG 3.1 (full tunnel; direct RU routes require the separate file)\n'
+        qrencode -t ansiutf8 < "${file%.txt}.awg.conf" || warn "Import the .awg.conf file instead."
+    fi
     if [[ -s "${file%.txt}.sub" ]]; then
         printf '\nSubscription (base64)\n'
         if ! qrencode -t ansiutf8 < "${file%.txt}.sub"; then
@@ -4710,7 +4841,7 @@ audit_show() {   # $1 = how many lines; JSON_OUT set: a JSON array
 # Removes what Veiltrium created for the VPN. Fixed lists only: nothing is found by a
 # pattern. SSH settings, fail2ban, automatic updates, journald and the kernel hardening
 # stay (uninstall_kept_paths); so does the audit log.
-UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service
+UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
     veiltrium-panel.service veiltrium-helper.socket veiltrium-helper@.service
     veiltrium-recover.service veiltrium-scanner-block.service veiltrium-scanner-block.timer
     veiltrium-russia-check.service veiltrium-russia-check.timer
@@ -4718,7 +4849,7 @@ UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service
 # created by systemd-run (a change in progress, a Reality trial): gone after a stop
 UNINSTALL_RUNTIME_UNITS=(veiltrium-watchdog.timer veiltrium-watchdog.service
     veiltrium-trial-end.timer veiltrium-trial-end.service)
-UNINSTALL_USERS=(hysteria xray trusttunnel veiltrium-panel)
+UNINSTALL_USERS=(hysteria xray trusttunnel veiltrium-awg veiltrium-panel)
 
 # Every path that is removed, one per line (files, directories, binaries, unit files).
 uninstall_paths() {
@@ -4867,7 +4998,7 @@ uninstall_main() {
         return 0
     fi
     printf '\nThis removes Veiltrium from this server:\n'
-    info "services: hysteria-server, xray, trusttunnel, veiltrium-panel, the panel helper, the timers and recovery units"
+    info "services: hysteria-server, xray, trusttunnel, veiltrium-awg, veiltrium-panel, the panel helper, the timers and recovery units"
     info "programs: ${HY2_BIN}, ${XRAY_BIN}, ${TT_BIN}, ${PANEL_BIN}, ${SCANNER_BIN}, ${RECOVER_BIN}"
     info "settings and state: ${HY2_DIR}, ${XRAY_DIR}, ${TT_DIR}, ${SCANNER_DIR}, ${PANEL_ETC}, ${STATE_DIR}, ${PANEL_LIB}"
     info "the firewall table inet veiltrium and its lines in /etc/nftables.conf (everything but SSH becomes reachable"
@@ -4883,7 +5014,7 @@ uninstall_main() {
     for svc in "${UNINSTALL_RUNTIME_UNITS[@]}"; do systemctl stop "${svc}" >/dev/null 2>&1 || true; done
     systemctl stop 'veiltrium-helper@*.service' >/dev/null 2>&1 || true
     for u in veiltrium-panel.service veiltrium-helper.socket veiltrium-russia-check.timer veiltrium-scanner-block.timer veiltrium-watch.timer veiltrium-traffic.timer \
-             hysteria-server.service xray.service trusttunnel.service veiltrium-recover.service; do
+             hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service veiltrium-recover.service; do
         systemctl disable --now "${u}" >/dev/null 2>&1 || true
     done
     for u in "${UNINSTALL_UNITS[@]}"; do systemctl disable "${u}" >/dev/null 2>&1 || true; done
@@ -4903,6 +5034,472 @@ uninstall_main() {
     ok "Veiltrium removed."
     uninstall_kept_report
     return 0
+}
+
+# ---- AmneziaWG 3.1 ----------------------------------------------------------
+# The helper never receives a private key on its command line. The downloaded
+# file is verified before execution, including on a fresh encrypted import.
+node_tool() {
+    local sha target
+    [[ -z "${NODE_TOOL}" ]] || return 0
+    case "${ARCH}" in
+        amd64) sha="${NODE_SHA256_AMD64}" ;;
+        arm64) sha="${NODE_SHA256_ARM64}" ;;
+        *) die "No node helper for ${ARCH}." ;;
+    esac
+    if [[ -n "${NODE_BINARY}" ]]; then
+        [[ -x "${NODE_BINARY}" && -f "${NODE_BINARY}" ]] || die "NODE_BINARY must be an executable file."
+        NODE_TOOL="${NODE_BINARY}"
+        warn "Using the explicitly supplied NODE_BINARY development build." >&2
+    elif [[ "${sha}" =~ ^[0-9a-f]{64}$ ]]; then
+        if [[ -x "${NODE_BIN}" ]] && sha_ok "${NODE_BIN}" "${sha}"; then
+            NODE_TOOL="${NODE_BIN}"
+        else
+            target="${TMPD}/veiltrium-node"
+            fetch "https://github.com/Vanilla-SilQ-HD/Veiltrium/releases/download/${PANEL_VERSION}/veiltrium-node-linux-${ARCH}" "${target}" \
+                || die "Could not download the Veiltrium node helper."
+            sha_ok "${target}" "${sha}" || die "Node helper checksum mismatch."
+            chmod 700 "${target}"
+            NODE_TOOL="${target}"
+        fi
+    else
+        die "No node helper checksum is pinned for ${ARCH}."
+    fi
+    [[ "$("${NODE_TOOL}" version)" == "${AWG_VERSION}" ]] || die "Unexpected AmneziaWG version in the node helper."
+}
+
+prepare_node() {
+    if [[ "${AWG_ENABLE}" == 0 && ! -e "${AWG_STATE}" && "${RU_BYPASS}" == 0 ]]; then return 0; fi
+    node_tool
+    install -d -m 755 "${PANEL_LIB}"
+}
+
+# Only strictly validated network fields may enter the firewall template.
+load_awg() {
+    local file="${1:-${AWG_STATE}}" data
+    AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
+    AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
+    if [[ ! -e "${file}" ]]; then return 0; fi
+    data="$("${NODE_TOOL:-${NODE_BIN}}" info "${file}")" || die "Cannot validate the saved AmneziaWG settings."
+    if [[ "$(jq -r '.enabled' <<<"${data}")" != true ]]; then return 0; fi
+    read -r AWG_LISTEN AWG_LINK_MTU AWG_IPV4 AWG_IPV6 AWG_PEERS AWG_DEV AWG_DEV6 \
+        < <(jq -r '[.network.port,.network.mtu,.network.ipv4,.network.ipv6,.active,.network.uplink,(.network.uplink6 // "")] | @tsv' <<<"${data}")
+    AWG_ACTIVE=1
+}
+
+awg_roster() {
+    local i
+    for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
+        printf '%s %s\n' "${CL_NAMES[i]}" "${CL_STATE[i]:-active}"
+    done
+    return 0
+}
+
+awg_plan() {
+    install -d -m 700 "${TMPD}/awg"
+    awg_roster | "${NODE_TOOL:-${NODE_BIN}}" plan --state "${AWG_STATE}" --out "${TMPD}/awg" "$@"
+}
+
+prepare_awg() {
+    local wanted="${AWG_ENABLE}" managed=false reserved="${HY2_PORT}" mtu="${AWG_MTU:--1}"
+    load_awg
+    if [[ -z "${wanted}" ]]; then wanted="${AWG_ACTIVE}"; fi
+    if [[ "${wanted}" == 0 && ! -e "${AWG_STATE}" ]]; then return 0; fi
+    if [[ "${TT_ENABLE}" == 1 ]]; then reserved+=" ${TT_PORT}"; fi
+    if (( AWG_ACTIVE )) && systemctl is-active --quiet veiltrium-awg.service; then managed=true; fi
+    if [[ "${mtu}" == auto ]]; then mtu=0; fi
+    if ! awg_plan --discover --managed="${managed}" --reserved "${reserved}" --port "${AWG_PORT:-0}" \
+        --mtu "${mtu}" --rotate="${VT_RECONFIGURE}" --enabled="$([[ "${wanted}" == 0 ]] && echo false || echo true)"; then
+        if [[ "${wanted}" != auto || -e "${AWG_STATE}" || -n "${AWG_PORT}${AWG_MTU}" ]]; then
+            die "Cannot safely configure AmneziaWG. Resolve the network conflict or use AWG_ENABLE=0."
+        fi
+        warn "AmneziaWG auto-setup is unavailable on this host. Other protocols stay enabled."
+        return 0
+    fi
+    # Keep the working AmneziaWG rules while the other protocols are installed.
+    # A new node has no such rules yet.
+    if (( IMPORT_FRESH == 1 )); then AWG_ACTIVE=0; fi
+}
+
+awg_save() {
+    local src="${TMPD}/awg"
+    install -m 600 "${src}/amneziawg.json" "${AWG_STATE}.new"
+    mv -f "${AWG_STATE}.new" "${AWG_STATE}"
+    if [[ -s "${src}/server.json" ]]; then
+        install -m 600 "${src}/server.json" "${AWG_SERVER}.new"
+        mv -f "${AWG_SERVER}.new" "${AWG_SERVER}"
+    else
+        rm -f "${AWG_SERVER}"
+    fi
+}
+
+awg_healthy() {
+    systemctl is-active --quiet veiltrium-awg.service && [[ -s "${AWG_STATS}" ]] \
+        && jq -e --argjson port "${AWG_LISTEN}" --slurpfile srv "${AWG_SERVER}" '
+            .port == $port and (.time >= now - 20 and .time <= now + 5)
+            and (.clients | keys) == ($srv[0].peers | keys)' "${AWG_STATS}" >/dev/null 2>&1 \
+        && ip link show up dev vtawg0 2>/dev/null | grep -q 'vtawg0:' \
+        && ss -Hulpn "sport = :${AWG_LISTEN}" 2>/dev/null | grep -q '"veiltrium-node"'
+}
+
+awg_service_text() {
+    cat <<EOF
+# veiltrium: AmneziaWG using the official userspace protocol implementation
+[Unit]
+Description=Veiltrium AmneziaWG
+After=network-online.target nftables.service
+Wants=network-online.target
+Requires=nftables.service
+ConditionPathExists=${AWG_SERVER}
+
+[Service]
+Type=notify
+User=veiltrium-awg
+Group=veiltrium-awg
+UMask=0077
+RuntimeDirectory=veiltrium-awg
+RuntimeDirectoryMode=0700
+LoadCredential=server.json:${AWG_SERVER}
+ExecStartPre=+/usr/sbin/nft list chain inet veiltrium awg_nat
+ExecStartPre=+${NODE_BIN} setup ${AWG_SERVER} veiltrium-awg
+ExecStart=${NODE_BIN} serve
+ExecStopPost=+${NODE_BIN} teardown
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=25s
+TimeoutStopSec=15s
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+awg_status_json() {
+    local ready=false
+    if (( AWG_ACTIVE == 0 )); then printf 'null\n'; return 0; fi
+    if awg_healthy; then ready=true; fi
+    jq -nc --arg version "${AWG_VERSION}" --argjson port "${AWG_LISTEN}" --argjson mtu "${AWG_LINK_MTU}" \
+        --arg ipv6 "${AWG_DEV6}" --argjson active "${AWG_PEERS}" --argjson ready "${ready}" \
+        '{version:$version, port:$port, mtu:$mtu, ipv6:($ipv6!=""), active_peers:$active, ready:$ready}'
+}
+
+# ---- Client-side routing ----------------------------------------------------
+# Only a validated snapshot may relax the default VPN route. It is local to
+# this server, contains no credentials, and is never part of a node export.
+load_ru_routes() {
+    RU_READY=0; RU_DATE=""
+    [[ "${RU_BYPASS}" == 1 && -s "${RU_ROUTES}" ]] || return 0
+    RU_DATE="$(jq -er 'select((.direct|length)>3000 and (.domains|length)>0 and (.allowed|length)>0)
+        | .date | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
+        | select((. + "T00:00:00Z"|fromdateiso8601) >= now-45*86400 and (. + "T00:00:00Z"|fromdateiso8601) <= now+86400)' \
+        "${RU_ROUTES}" 2>/dev/null || true)"
+    if [[ -n "${RU_DATE}" ]]; then RU_READY=1; fi
+    return 0
+}
+
+refresh_ru_routes() {
+    if [[ "${RU_BYPASS}" == 1 ]]; then
+        "${NODE_BIN}" routes "${RU_ROUTES}" || true
+        load_ru_routes
+        if (( RU_READY )); then
+            ok "Direct RU routing available in client profiles (RIPEstat, ${RU_DATE}). Destinations see the client's own IP."
+        else
+            warn "No verified RU list is available. Using the full tunnel instead."
+        fi
+    else
+        info "Full tunnel for internet traffic. RU_BYPASS=1 enables direct RU routing."
+    fi
+}
+
+routing_json() {
+    jq -nc --arg enabled "${RU_BYPASS:-0}" --arg date "${RU_DATE}" \
+        '{requested: ($enabled=="1"), ru_direct: ($date!=""), date: (if $date!="" then $date else null end)}'
+}
+
+# Produce a complete TrustTunnel CLI profile with certificate verification.
+# tt:// links themselves do not express split routing.
+tt_profile() {
+    local name="$1" user pass i ipv6=false
+    if [[ "${name}" == main ]]; then
+        user="${T_USER}"; pass="${T_PASS}"
+    else
+        i="$(client_index "${name}")"; user="${name}"; pass="${CL_TPASS[i]}"
+    fi
+    if [[ "${TT_IPV6:-${T_IPV6:-false}}" == true ]]; then ipv6=true; fi
+    printf 'loglevel = "warn"\nvpn_mode = "general"\nkillswitch_enabled = false\n'
+    if [[ "$2" == 1 ]]; then
+        printf 'exclusions_tcp_early_ack_enabled = true\nexclusions_preresolve_enabled = false\nexclusions = '
+        jq -c '(.domains | map("*." + .)) + .direct' "${RU_ROUTES}"
+    fi
+    printf '\n[endpoint]\nhostname = "%s"\naddresses = ["%s:%s"]\nhas_ipv6 = %s\n' "${T_SNI}" "${HOST}" "${TT_PORT}" "${ipv6}"
+    printf 'username = "%s"\npassword = "%s"\n' "${user}" "${pass}"
+    printf 'upstream_protocol = "http2"\nskip_verification = false\ndns_upstreams = ["tls://1.1.1.1"]\n'
+    printf "certificate = '''\n%s\n'''\n\n[listener.tun]\n" "$(cat "${TT_DIR}/cert.pem")"
+}
+
+# Stream large profiles through files, never through an exec argument.
+profile_file() {
+    local dest="$1"
+    shift
+    install -m 600 /dev/null "${dest}.new"
+    if ! "$@" > "${dest}.new" || [[ ! -s "${dest}.new" ]]; then
+        rm -f "${dest}.new"
+        die "Could not generate ${dest}."
+    fi
+    if cmp -s "${dest}.new" "${dest}"; then rm -f "${dest}.new"
+    else mv -f "${dest}.new" "${dest}"; fi
+}
+
+write_tunnel_profiles() {
+    local base="$1" name="$2" tt="$3"
+    if (( AWG_ACTIVE )); then
+        profile_file "${base}.awg.conf" "${NODE_BIN}" profile "${AWG_STATE}" "${name}" "${HOST}"
+        if (( RU_READY )); then
+            profile_file "${base}.awg.ru.conf" "${NODE_BIN}" profile "${AWG_STATE}" "${name}" "${HOST}" "${RU_ROUTES}"
+        fi
+    else
+        rm -f "${base}.awg.conf" "${base}.awg.ru.conf"
+    fi
+    if [[ -n "${tt}" && -s "${TT_DIR}/cert.pem" && -n "${T_PASS:-}" ]]; then
+        profile_file "${base}.tt.toml" tt_profile "${name}" 0
+        if (( RU_READY )); then profile_file "${base}.tt.ru.toml" tt_profile "${name}" 1; fi
+    else
+        rm -f "${base}.tt.toml" "${base}.tt.ru.toml"
+    fi
+    if (( RU_READY == 0 )); then rm -f "${base}.awg.ru.conf" "${base}.tt.ru.toml"; fi
+}
+
+remove_bundles() {
+    rm -f "$1.sub" "$1.singbox.json" "$1.singbox.full.json" "$1.awg.conf" "$1.awg.ru.conf" "$1.tt.toml" "$1.tt.ru.toml"
+}
+
+# The compact AmneziaWG config can be scanned. For AmneziaVPN on platforms
+# with a route-count limit also offer its separate IP list import (IPv4).
+amnezia_exclusions() {
+    jq -c '[.direct[] | select(contains(":") | not) | {hostname: ., ip:"", ips:[]}]' "${RU_ROUTES}"
+}
+
+# Base profile -> a complete client routing policy. Shared by files and the API.
+singbox_routes() {
+    jq --slurpfile policy "${RU_ROUTES}" '
+        .route.rules += [{domain_suffix: $policy[0].domains, outbound: "direct"},
+                          {ip_cidr: $policy[0].direct, outbound: "direct"}]'
+}
+
+# nftables: own table only. $1 = 1 to open the VLESS Reality port.
+firewall_text() {
+    local reality_on="$1" reality_in="" reality_out="" reality_egress=""
+    local scan_rules="" scan_include="" tunnel_drop="" forward="" nat=""
+    if (( AWG_ACTIVE )); then
+        tunnel_drop='        iifname "vtawg0" drop'$'\n'
+        if [[ "${SCANNER_BLOCK}" == 1 ]]; then
+            scan_rules+="        ip saddr @scanners4 udp dport ${AWG_LISTEN} drop"$'\n'
+            scan_rules+="        ip6 saddr @scanners6 udp dport ${AWG_LISTEN} drop"$'\n'
+        fi
+        forward="$(awg_forward_text)"$'\n'
+        nat="$(awg_nat_text)"$'\n'
+    fi
+    if [[ "${reality_on}" == "1" ]]; then
+        reality_in="        # VLESS Reality (TCP)"$'\n'"        tcp dport ${REALITY_PORT} accept"$'\n'
+        if [[ "${PANEL_ENABLE}" == "1" && "${PANEL_VPN}" == "1" ]]; then
+            # the panel through VLESS Reality: only Xray's panel outbound binds this source address
+            reality_out="        meta skuid ${XRAY_UID} ip saddr ${PANEL_VPN_SRC} ip daddr 127.0.0.1 tcp dport ${PANEL_PORT} accept"$'\n'
+        fi
+        reality_out+="        meta skuid ${XRAY_UID} jump proxy_egress"$'\n'
+        reality_egress="        tcp sport ${REALITY_PORT} accept"$'\n'
+    fi
+    if [[ "${TT_ENABLE}" == "1" ]]; then
+        reality_in+="        # TrustTunnel (HTTP/2 over TCP, HTTP/3 over UDP)"$'\n'
+        reality_in+="        meta l4proto { tcp, udp } th dport ${TT_PORT} accept"$'\n'
+        reality_out+="        meta skuid ${TT_UID} jump proxy_egress"$'\n'
+        reality_egress+="        meta l4proto { tcp, udp } th sport ${TT_PORT} accept"$'\n'
+    fi
+    if [[ "${SCANNER_BLOCK}" == "1" ]]; then
+        # Proxy ports only: SSH stays reachable even if the list ever covers our own network.
+        scan_rules+="        # Known scanner networks: the proxy ports stay silent for them (SSH is not affected)"$'\n'
+        scan_rules+="        ip saddr @scanners4 udp dport ${HY2_PORT} drop"$'\n'
+        scan_rules+="        ip6 saddr @scanners6 udp dport ${HY2_PORT} drop"$'\n'
+        if [[ "${reality_on}" == "1" ]]; then
+            scan_rules+="        ip saddr @scanners4 tcp dport ${REALITY_PORT} drop"$'\n'
+            scan_rules+="        ip6 saddr @scanners6 tcp dport ${REALITY_PORT} drop"$'\n'
+        fi
+        if [[ "${TT_ENABLE}" == "1" ]]; then
+            scan_rules+="        ip saddr @scanners4 meta l4proto { tcp, udp } th dport ${TT_PORT} drop"$'\n'
+            scan_rules+="        ip6 saddr @scanners6 meta l4proto { tcp, udp } th dport ${TT_PORT} drop"$'\n'
+        fi
+        scan_include="include \"${SCANNER_FILE}\""
+    fi
+    if (( AWG_ACTIVE )); then
+        reality_in+="        # AmneziaWG (UDP)"$'\n'"        udp dport ${AWG_LISTEN} accept"$'\n'
+    fi
+    cat <<EOF
+#!/usr/sbin/nft -f
+# veiltrium: server firewall.
+# Only our own table is recreated; rules of fail2ban and other services are left alone.
+
+table inet veiltrium
+delete table inet veiltrium
+
+table inet veiltrium {
+    set ssh_ports {
+        type inet_service
+        elements = { ${SSH_SET} }
+    }
+
+    set ssh_flood4 {
+        type ipv4_addr
+        size 65535
+        flags dynamic,timeout
+        timeout 2m
+    }
+
+    set ssh_flood6 {
+        type ipv6_addr
+        size 65535
+        flags dynamic,timeout
+        timeout 2m
+    }
+
+    # Filled from ${SCANNER_FILE} (veiltrium-scanner-block, refreshed weekly)
+    set scanners4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+    }
+
+    set scanners6 {
+        type ipv6_addr
+        flags interval
+        auto-merge
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+${tunnel_drop}        ct state invalid drop
+${scan_rules}        ct state { established, related } accept
+        iif "lo" accept
+
+        # ICMP: control messages, the network breaks without them (PMTU, IPv6)
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+        icmp type echo-request limit rate 5/second burst 10 packets accept
+        icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+        icmpv6 type echo-request limit rate 5/second burst 10 packets accept
+
+        # DHCP: replies from the provider's address server
+        udp sport 67 udp dport 68 accept
+        ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+
+        # SSH: at most 10 new connections per minute from one address
+        tcp dport @ssh_ports ct state new add @ssh_flood4 { ip saddr limit rate over 10/minute burst 5 packets } drop
+        tcp dport @ssh_ports ct state new add @ssh_flood6 { ip6 saddr limit rate over 10/minute burst 5 packets } drop
+        tcp dport @ssh_ports accept
+
+        # Hysteria 2 (QUIC)
+        udp dport ${HY2_PORT} accept
+${reality_in}    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+${forward}    }
+
+${nat}    chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid ${HY2_UID} jump proxy_egress
+${reality_out}    }
+
+    # Where the Hysteria and Xray services, i.e. proxy clients, may connect:
+    # the internet, yes; the server's own addresses and private networks, no.
+    chain proxy_egress {
+        # Replies on the loopback (the services' own statistics endpoints answer the traffic collector).
+        # Only an established connection: a service still cannot open one to the server itself.
+        oifname "lo" ct state established accept
+        udp sport ${HY2_PORT} accept
+${reality_egress}${DNS_RULES}        fib daddr type local reject
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } reject
+        ip6 daddr { ::/127, ::ffff:0:0/96, 100::/64, 2001:db8::/32, fc00::/7, fe80::/10, ff00::/8 } reject
+        tcp dport 25 reject
+    }
+}
+${scan_include}
+EOF
+}
+
+# Only return packets and traffic from the tunnel to a public address on
+# the selected uplink can cross the host. Input from the tunnel is dropped
+# before conntrack, including traffic to the VPS's own public addresses.
+awg_forward_text() {
+    cat <<EOF
+        ct state invalid drop
+        iifname "vtawg0" oifname "vtawg0" drop
+        iifname "vtawg0" tcp dport 25 reject
+        iifname "vtawg0" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } reject
+        iifname "vtawg0" ip daddr ${PUBLIC_IP} reject
+        iifname "vtawg0" oifname "${AWG_DEV}" ip saddr ${AWG_IPV4} accept
+        iifname "${AWG_DEV}" oifname "vtawg0" ip daddr ${AWG_IPV4} ct state { established, related } accept
+EOF
+    if [[ -n "${AWG_DEV6}" ]]; then
+        cat <<EOF
+        iifname "vtawg0" ip6 daddr { 2001:db8::/32, 2002::/16 } reject
+        iifname "vtawg0" oifname "${AWG_DEV6}" ip6 saddr ${AWG_IPV6} ip6 daddr 2000::/3 accept
+        iifname "${AWG_DEV6}" oifname "vtawg0" ip6 daddr ${AWG_IPV6} ct state { established, related } accept
+EOF
+    else
+        printf '        iifname "vtawg0" meta nfproto ipv6 reject\n'
+    fi
+}
+
+awg_nat_text() {
+    cat <<EOF
+    chain awg_nat {
+        type nat hook postrouting priority srcnat; policy accept;
+        iifname "vtawg0" oifname "${AWG_DEV}" ip saddr ${AWG_IPV4} masquerade
+EOF
+    if [[ -n "${AWG_DEV6}" ]]; then
+        printf '        iifname "vtawg0" oifname "%s" ip6 saddr %s masquerade\n' "${AWG_DEV6}" "${AWG_IPV6}"
+    fi
+    printf '    }\n'
+}
+
+apply_firewall() {
+    local reality_on="$1"
+    firewall_text "${reality_on}" > /etc/nftables.conf.vt-new
+    nft -c -f /etc/nftables.conf.vt-new || die "nftables rejected the rules; the firewall was not changed."
+    chmod 700 /etc/nftables.conf.vt-new
+    sync
+    mv -f /etc/nftables.conf.vt-new /etc/nftables.conf
+    systemctl enable nftables.service >/dev/null 2>&1
+    # The nftables service applies /etc/nftables.conf (also on every boot).
+    if systemctl is-active --quiet nftables.service; then
+        systemctl reload nftables.service
+    else
+        systemctl start nftables.service
+    fi
+    nft list table inet veiltrium >/dev/null 2>&1 || die "the firewall rules did not load."
+    nft delete table inet hy2fw >/dev/null 2>&1 || true      # the table of hy2-secure-install, if any
+    OPEN_PORTS="SSH ${SSH_PORTS[*]}/TCP, ${HY2_PORT}/UDP (Hysteria)"
+    if [[ "${reality_on}" == "1" ]]; then OPEN_PORTS+=", ${REALITY_PORT}/TCP (VLESS Reality)"; fi
+    if [[ "${TT_ENABLE}" == "1" ]]; then OPEN_PORTS+=", ${TT_PORT}/TCP+UDP (TrustTunnel)"; fi
+    if (( AWG_ACTIVE )); then OPEN_PORTS+=", ${AWG_LISTEN}/UDP (AmneziaWG)"; fi
 }
 
 # The firewall backup follows the last confirmed protocol state. A later failure can then
@@ -4964,6 +5561,11 @@ Alerts and updates (outbound only; a service down, no reach from Russia, a rollb
   VT_YES=1                          --update without the question (--uninstall: VT_YES=uninstall)
 
 Ports and protocols:
+  AWG_ENABLE=1 | 0                 AmneziaWG 3.1 (new supported nodes: on, upgrades: keep)
+  AWG_PORT=51820                   free UDP port 1024-65535 (otherwise detected once)
+  AWG_MTU=auto | 1280-1420         derive MTU from the uplink, or explicitly set a safe value
+  RU_BYPASS=1 | 0                  direct RU routes in supported profiles (new nodes: on, saved)
+                                    direct destinations see the device IP; import the new profile
   HY2_PORT=443                      Hysteria UDP port (an existing node keeps its port)
   REALITY_PORT=443                  Reality TCP port (an existing node keeps its port unless given)
   TT_PORT=8443                      TrustTunnel TCP+UDP port (kept the same way)
@@ -5214,6 +5816,8 @@ if [[ "${MODE}" != "install" ]]; then
     load_ports
     case "${MODE}" in status|standby-status|standby-receipt|verify-standby|list-clients|show-client|qr|add-client|remove-client|reset-client|set-client|disable-client|enable-client|enforce|trial) load_clients ;; esac
     load_node_name
+    load_awg
+    load_ru_routes
     set_hy2_auth_main
     PUBLIC_IP="${PUBLIC_IP:-${PROBE_SERVER}}"
     if [[ -n "${H_PORT}" ]]; then HY2_PORT="${H_PORT}"; fi
@@ -5240,6 +5844,7 @@ if [[ "${MODE}" != "install" ]]; then
             if [[ -n "${H_PASSWORD}" ]]; then WATCH_SVCS+=(hysteria-server); fi
             if [[ -n "${R_SITE}" ]]; then WATCH_SVCS+=(xray); fi
             if [[ -n "${T_USER}" ]]; then WATCH_SVCS+=(trusttunnel); fi
+            if (( AWG_ACTIVE )); then WATCH_SVCS+=(veiltrium-awg); fi
             alert_watch_services "${WATCH_SVCS[@]+"${WATCH_SVCS[@]}"}"
             alert_watch_standby
             exit 0 ;;
@@ -5431,6 +6036,10 @@ if [[ "${MODE}" != "install" ]]; then
         if [[ "${state}" == "active" ]]; then ok "${svc}: active"; else warn "${svc}: ${state:-unknown}"; fi
     done
     info "Hysteria $("${HY2_BIN}" version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo '?'), Xray $("${XRAY_BIN}" version 2>/dev/null | awk 'NR==1{print "v"$2}' || echo '?'), TrustTunnel v$("${TT_BIN}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo '?')"
+    if (( AWG_ACTIVE )); then
+        if awg_healthy; then ok "AmneziaWG ${AWG_VERSION} ready on ${AWG_LISTEN}/UDP, MTU ${AWG_LINK_MTU}, ${AWG_PEERS} active peer(s)"
+        else warn "AmneziaWG health check failed"; DIAG_FAIL=1; fi
+    fi
     info "Node ${LABEL}: clients main + $(count_clients) added (see --list-clients); the checks below use the main client"
     if [[ -n "${R_SITE}" ]]; then
         printf '\n'; info "VLESS Reality: SNI ${R_SITE}, port ${REALITY_PORT}/TCP; candidates (${CAND_SOURCE}): ${CAND_LIST[*]}"
@@ -5509,149 +6118,6 @@ printf '\n===== Veiltrium %s (veiltrium.sh): %s =====\n' "${SCRIPT_VERSION}" "$(
 TMPD="$(mktemp -d /root/.veiltrium.XXXXXX)"
 chmod 700 "${TMPD}"
 
-# nftables: own table only. $1 = 1 to open the VLESS Reality port.
-apply_firewall() {
-    local reality_on="$1" reality_in="" reality_out="" reality_egress=""
-    local scan_rules="" scan_include=""
-    if [[ "${reality_on}" == "1" ]]; then
-        reality_in="        # VLESS Reality (TCP)"$'\n'"        tcp dport ${REALITY_PORT} accept"$'\n'
-        if [[ "${PANEL_ENABLE}" == "1" && "${PANEL_VPN}" == "1" ]]; then
-            # the panel through VLESS Reality: only Xray's panel outbound binds this source address
-            reality_out="        meta skuid ${XRAY_UID} ip saddr ${PANEL_VPN_SRC} ip daddr 127.0.0.1 tcp dport ${PANEL_PORT} accept"$'\n'
-        fi
-        reality_out+="        meta skuid ${XRAY_UID} jump proxy_egress"$'\n'
-        reality_egress="        tcp sport ${REALITY_PORT} accept"$'\n'
-    fi
-    if [[ "${TT_ENABLE}" == "1" ]]; then
-        reality_in+="        # TrustTunnel (HTTP/2 over TCP, HTTP/3 over UDP)"$'\n'
-        reality_in+="        meta l4proto { tcp, udp } th dport ${TT_PORT} accept"$'\n'
-        reality_out+="        meta skuid ${TT_UID} jump proxy_egress"$'\n'
-        reality_egress+="        meta l4proto { tcp, udp } th sport ${TT_PORT} accept"$'\n'
-    fi
-    if [[ "${SCANNER_BLOCK}" == "1" ]]; then
-        # Proxy ports only: SSH stays reachable even if the list ever covers our own network.
-        scan_rules="        # Known scanner networks: the proxy ports stay silent for them (SSH is not affected)"$'\n'
-        scan_rules+="        ip saddr @scanners4 udp dport ${HY2_PORT} drop"$'\n'
-        scan_rules+="        ip6 saddr @scanners6 udp dport ${HY2_PORT} drop"$'\n'
-        if [[ "${reality_on}" == "1" ]]; then
-            scan_rules+="        ip saddr @scanners4 tcp dport ${REALITY_PORT} drop"$'\n'
-            scan_rules+="        ip6 saddr @scanners6 tcp dport ${REALITY_PORT} drop"$'\n'
-        fi
-        if [[ "${TT_ENABLE}" == "1" ]]; then
-            scan_rules+="        ip saddr @scanners4 meta l4proto { tcp, udp } th dport ${TT_PORT} drop"$'\n'
-            scan_rules+="        ip6 saddr @scanners6 meta l4proto { tcp, udp } th dport ${TT_PORT} drop"$'\n'
-        fi
-        scan_include="include \"${SCANNER_FILE}\""
-    fi
-    cat > /etc/nftables.conf.vt-new <<EOF
-#!/usr/sbin/nft -f
-# veiltrium: server firewall.
-# Only our own table is recreated; rules of fail2ban and other services are left alone.
-
-table inet veiltrium
-delete table inet veiltrium
-
-table inet veiltrium {
-    set ssh_ports {
-        type inet_service
-        elements = { ${SSH_SET} }
-    }
-
-    set ssh_flood4 {
-        type ipv4_addr
-        size 65535
-        flags dynamic,timeout
-        timeout 2m
-    }
-
-    set ssh_flood6 {
-        type ipv6_addr
-        size 65535
-        flags dynamic,timeout
-        timeout 2m
-    }
-
-    # Filled from ${SCANNER_FILE} (veiltrium-scanner-block, refreshed weekly)
-    set scanners4 {
-        type ipv4_addr
-        flags interval
-        auto-merge
-    }
-
-    set scanners6 {
-        type ipv6_addr
-        flags interval
-        auto-merge
-    }
-
-    chain input {
-        type filter hook input priority filter; policy drop;
-
-        ct state invalid drop
-${scan_rules}        ct state { established, related } accept
-        iif "lo" accept
-
-        # ICMP: control messages, the network breaks without them (PMTU, IPv6)
-        icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
-        icmp type echo-request limit rate 5/second burst 10 packets accept
-        icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
-        icmpv6 type echo-request limit rate 5/second burst 10 packets accept
-
-        # DHCP: replies from the provider's address server
-        udp sport 67 udp dport 68 accept
-        ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
-
-        # SSH: at most 10 new connections per minute from one address
-        tcp dport @ssh_ports ct state new add @ssh_flood4 { ip saddr limit rate over 10/minute burst 5 packets } drop
-        tcp dport @ssh_ports ct state new add @ssh_flood6 { ip6 saddr limit rate over 10/minute burst 5 packets } drop
-        tcp dport @ssh_ports accept
-
-        # Hysteria 2 (QUIC)
-        udp dport ${HY2_PORT} accept
-${reality_in}    }
-
-    chain forward {
-        type filter hook forward priority filter; policy drop;
-    }
-
-    chain output {
-        type filter hook output priority filter; policy accept;
-        meta skuid ${HY2_UID} jump proxy_egress
-${reality_out}    }
-
-    # Where the Hysteria and Xray services, i.e. proxy clients, may connect:
-    # the internet, yes; the server's own addresses and private networks, no.
-    chain proxy_egress {
-        # Replies on the loopback (the services' own statistics endpoints answer the traffic collector).
-        # Only an established connection: a service still cannot open one to the server itself.
-        oifname "lo" ct state established accept
-        udp sport ${HY2_PORT} accept
-${reality_egress}${DNS_RULES}        fib daddr type local reject
-        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } reject
-        ip6 daddr { ::/127, ::ffff:0:0/96, 100::/64, 2001:db8::/32, fc00::/7, fe80::/10, ff00::/8 } reject
-        tcp dport 25 reject
-    }
-}
-${scan_include}
-EOF
-    nft -c -f /etc/nftables.conf.vt-new || die "nftables rejected the rules; the firewall was not changed."
-    chmod 700 /etc/nftables.conf.vt-new
-    sync
-    mv -f /etc/nftables.conf.vt-new /etc/nftables.conf
-    systemctl enable nftables.service >/dev/null 2>&1
-    # The nftables service applies /etc/nftables.conf (also on every boot).
-    if systemctl is-active --quiet nftables.service; then
-        systemctl reload nftables.service
-    else
-        systemctl start nftables.service
-    fi
-    nft list table inet veiltrium >/dev/null 2>&1 || die "the firewall rules did not load."
-    nft delete table inet hy2fw >/dev/null 2>&1 || true      # the table of hy2-secure-install, if any
-    OPEN_PORTS="SSH ${SSH_PORTS[*]}/TCP, ${HY2_PORT}/UDP (Hysteria)"
-    if [[ "${reality_on}" == "1" ]]; then OPEN_PORTS+=", ${REALITY_PORT}/TCP (VLESS Reality)"; fi
-    if [[ "${TT_ENABLE}" == "1" ]]; then OPEN_PORTS+=", ${TT_PORT}/TCP+UDP (TrustTunnel)"; fi
-}
-
 # =============================================================================
 step 1 "System check"
 OS_ID="$(. /etc/os-release && echo "${ID:-}")"
@@ -5669,26 +6135,33 @@ case "${ARCH}" in
            TT_ARCH="aarch64"; TT_SHA256="${TT_SHA256_ARM64}" ;;
     *) die "architecture ${ARCH} is not supported (amd64 or arm64 required)." ;;
 esac
+case "${AWG_ENABLE}" in 0|1|"") ;; *) die "AWG_ENABLE must be 0 or 1." ;; esac
+case "${RU_BYPASS}" in 0|1|"") ;; *) die "RU_BYPASS must be 0 or 1." ;; esac
+if [[ -n "${AWG_PORT}" ]]; then
+    [[ "${AWG_PORT}" =~ ^[1-9][0-9]{3,4}$ ]] && (( AWG_PORT >= 1024 && AWG_PORT <= 65535 )) \
+        || die "AWG_PORT must be a UDP port from 1024 to 65535."
+fi
+if [[ -n "${AWG_MTU}" && "${AWG_MTU}" != auto ]]; then
+    [[ "${AWG_MTU}" =~ ^1[0-9]{3}$ ]] && (( AWG_MTU >= 1280 && AWG_MTU <= 1420 )) \
+        || die "AWG_MTU must be auto or a safe MTU between 1280 and 1420."
+fi
 migrate_old_layout
 # --import: the state of the old server is validated and put in place here, before any
 # state is read below (a new server then continues as a new node with the same secrets).
 if [[ -n "${NODE_IMPORT_FILE}" ]]; then import_node "${NODE_IMPORT_FILE}"; fi
 load_ports
-[[ "${HY2_PORT}" =~ ^[0-9]{1,5}$ ]] && (( HY2_PORT >= 1 && HY2_PORT <= 65535 )) \
+[[ "${HY2_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( HY2_PORT >= 1 && HY2_PORT <= 65535 )) \
     || die "HY2_PORT must be a number from 1 to 65535."
-[[ "${REALITY_PORT}" =~ ^[0-9]{1,5}$ ]] && (( REALITY_PORT >= 1 && REALITY_PORT <= 65535 )) \
+[[ "${REALITY_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( REALITY_PORT >= 1 && REALITY_PORT <= 65535 )) \
     || die "REALITY_PORT must be a number from 1 to 65535."
 [[ "${REALITY_ENABLE}" == "0" || "${REALITY_ENABLE}" == "1" ]] || die "REALITY_ENABLE must be 0 or 1."
 [[ "${SCANNER_BLOCK}" == "0" || "${SCANNER_BLOCK}" == "1" ]] || die "SCANNER_BLOCK must be 0 or 1."
 [[ "${TT_ENABLE}" == "0" || "${TT_ENABLE}" == "1" ]] || die "TT_ENABLE must be 0 or 1."
-[[ "${TT_PORT}" =~ ^[0-9]{1,5}$ ]] && (( TT_PORT >= 1 && TT_PORT <= 65535 )) \
+[[ "${TT_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( TT_PORT >= 1 && TT_PORT <= 65535 )) \
     || die "TT_PORT must be a number from 1 to 65535."
-[[ "${PANEL_PORT}" =~ ^[0-9]{1,5}$ ]] && (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) \
+[[ "${PANEL_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] && (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) \
     || die "PANEL_PORT must be a number from 1 to 65535."
 [[ -z "${PANEL_VPN}" || "${PANEL_VPN}" == "0" || "${PANEL_VPN}" == "1" ]] || die "PANEL_VPN must be 0 or 1."
-if [[ "${TT_ENABLE}" == "1" ]] && (( TT_PORT == HY2_PORT || TT_PORT == REALITY_PORT )); then
-    die "TT_PORT must differ from HY2_PORT and REALITY_PORT (TrustTunnel uses both TCP and UDP)."
-fi
 [[ "${REALITY_FP}" =~ ^[a-z0-9]+$ ]] || die "REALITY_FP must be a fingerprint name, for example chrome or firefox."
 load_candidates
 [[ -z "${REALITY_SNI}" || "${REALITY_SNI}" =~ ${DOMAIN_RE} ]] || die "REALITY_SNI must be a domain name."
@@ -5720,6 +6193,12 @@ load_node_name
 # A node that already works is never rebooted by a re-run (clients would drop).
 NODE_EXISTED=0
 if [[ -s "${HY2_STATE}" || -s "${XRAY_STATE}" || -s "${TT_STATE}" ]]; then NODE_EXISTED=1; fi
+# An upgrade or import of a legacy node keeps its current routing and ports.
+if [[ -z "${RU_BYPASS}" ]]; then RU_BYPASS=$(( 1 - NODE_EXISTED )); fi
+if [[ -z "${AWG_ENABLE}" && ! -f "${AWG_STATE}" ]]; then
+    AWG_ENABLE=0
+    if (( NODE_EXISTED == 0 )) && [[ -c /dev/net/tun ]]; then AWG_ENABLE=auto; fi
+fi
 # A server that only received an imported node is a new server (no clients are connected to it).
 if (( IMPORT_FRESH == 1 )); then NODE_EXISTED=0; fi
 if (( NODE_EXISTED == 1 )); then
@@ -5734,29 +6213,29 @@ if [[ -n "${H_PORT}" && "${H_PORT}" != "${HY2_PORT}" ]]; then
     info "The node is already configured on port ${H_PORT}/UDP; using it."
     HY2_PORT="${H_PORT}"
 fi
-PORT_BUSY=""
-while IFS= read -r line; do
-    if [[ -n "${line}" && "${line}" != *'"hysteria"'* ]]; then PORT_BUSY="${line}"; fi
-done < <(ss -Hulpn "sport = :${HY2_PORT}" 2>/dev/null || true)
-[[ -z "${PORT_BUSY}" ]] || die "UDP port ${HY2_PORT} is already used by another program: ${PORT_BUSY}"
-ok "UDP port ${HY2_PORT} is free for Hysteria"
-if [[ "${REALITY_ENABLE}" == "1" ]]; then
-    PORT_BUSY=""
-    while IFS= read -r line; do
-        if [[ -n "${line}" && "${line}" != *'"xray"'* ]]; then PORT_BUSY="${line}"; fi
-    done < <(ss -Htlpn "sport = :${REALITY_PORT}" 2>/dev/null || true)
-    [[ -z "${PORT_BUSY}" ]] || die "TCP port ${REALITY_PORT} is already used by another program: ${PORT_BUSY}
-  Free it, or install without VLESS Reality:  REALITY_ENABLE=0 bash $0"
-    ok "TCP port ${REALITY_PORT} is free for VLESS Reality"
+# Pick a fallback only for defaults on a brand new node. A saved, imported
+# or explicitly requested endpoint must never move behind the user's back.
+if (( NODE_EXISTED || IMPORTED )); then HY2_PORT_GIVEN=1; REALITY_PORT_GIVEN=1; TT_PORT_GIVEN=1; PANEL_PORT_GIVEN=1; fi
+if [[ "${TT_ENABLE}" == 1 ]]; then
+    if (( TT_PORT == HY2_PORT )) && [[ -n "${TT_PORT_GIVEN}" && -z "${HY2_PORT_GIVEN}" ]]; then
+        pick_port HY2_PORT udp hysteria "" "${TT_PORT}"
+    fi
+    if [[ "${REALITY_ENABLE}" == 1 && "${TT_PORT}" == "${REALITY_PORT}" && -n "${TT_PORT_GIVEN}" && -z "${REALITY_PORT_GIVEN}" ]]; then
+        pick_port REALITY_PORT tcp xray "" "${TT_PORT}"
+    fi
 fi
-if [[ "${TT_ENABLE}" == "1" ]]; then
-    PORT_BUSY=""
-    while IFS= read -r line; do
-        if [[ -n "${line}" && "${line}" != *'"trusttunnel_end'* ]]; then PORT_BUSY="${line}"; fi
-    done < <(ss -Htulpn "sport = :${TT_PORT}" 2>/dev/null || true)
-    [[ -z "${PORT_BUSY}" ]] || die "port ${TT_PORT} (TCP/UDP) is already used by another program: ${PORT_BUSY}
-  Free it, pick another one (TT_PORT=...), or install without TrustTunnel:  TT_ENABLE=0 bash $0"
-    ok "Port ${TT_PORT} TCP+UDP is free for TrustTunnel"
+pick_port HY2_PORT udp hysteria "${HY2_PORT_GIVEN}" ""
+if [[ "${REALITY_ENABLE}" == 1 ]]; then pick_port REALITY_PORT tcp xray "${REALITY_PORT_GIVEN}" ""; fi
+if [[ "${TT_ENABLE}" == 1 ]]; then
+    RESERVED="${HY2_PORT}"
+    if [[ "${REALITY_ENABLE}" == 1 ]]; then RESERVED+=" ${REALITY_PORT}"; fi
+    pick_port TT_PORT both trusttunnel_end "${TT_PORT_GIVEN}" "${RESERVED}"
+fi
+if [[ "${PANEL_ENABLE}" == 1 ]]; then
+    RESERVED=""
+    if [[ "${REALITY_ENABLE}" == 1 ]]; then RESERVED+=" ${REALITY_PORT}"; fi
+    if [[ "${TT_ENABLE}" == 1 ]]; then RESERVED+=" ${TT_PORT}"; fi
+    pick_port PANEL_PORT tcp veiltrium-panel "${PANEL_PORT_GIVEN}" "${RESERVED}"
 fi
 
 # =============================================================================
@@ -5979,6 +6458,13 @@ if (( ${#DNS6[@]} )); then
     DNS_RULES+="        ip6 daddr { $(IFS=,; echo "${DNS6[*]}") } meta l4proto { tcp, udp } th dport 53 accept"$'\n'
 fi
 SSH_SET="$(IFS=,; echo "${SSH_PORTS[*]}")"
+if [[ -z "${PUBLIC_IP}" ]]; then
+    PUBLIC_IP="$(detect_public_ip)"
+    [[ -n "${PUBLIC_IP}" ]] || die "could not detect the server's public IPv4; set it manually: PUBLIC_IP=x.x.x.x bash $0"
+    is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
+fi
+prepare_node
+prepare_awg
 
 if [[ -f /etc/nftables.conf && ! -f /etc/nftables.conf.orig-veiltrium ]] && ! grep -qE 'veiltrium|hy2-secure-install' /etc/nftables.conf; then
     cp -p /etc/nftables.conf /etc/nftables.conf.orig-veiltrium
@@ -6501,11 +6987,6 @@ if [[ "${HY2_MASQUERADE_URL}" == "auto" ]]; then H_MASQ="auto"
 elif [[ -n "${HY2_MASQUERADE_URL}" ]]; then H_MASQ="${HY2_MASQUERADE_URL}"
 elif [[ -z "${H_MASQ}" ]]; then H_MASQ="auto"; fi
 if [[ "${H_MASQ}" == "auto" ]]; then HY2_MASQ_URL="https://${HY2_SNI}"; else HY2_MASQ_URL="${H_MASQ}"; fi
-if [[ -z "${PUBLIC_IP}" ]]; then
-    PUBLIC_IP="$(detect_public_ip)"
-    [[ -n "${PUBLIC_IP}" ]] || die "could not detect the server's public IPv4; set it manually: PUBLIC_IP=x.x.x.x bash $0"
-    is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
-fi
 # A saved list may name this server itself (a standby deployed from an export of the
 # main node): drop it quietly; an explicit STANDBY_HOSTS with our own address stays an error.
 if [[ -z "${STANDBY_HOSTS}" && ",${N_STANDBY}," == *",${PUBLIC_IP},"* ]]; then
@@ -6893,6 +7374,63 @@ fi
 firewall_finish
 russia_check
 
+# ---- Activate the prepared node helper and protocol after the proxy checks ----
+# Change the firewall, service, server credential and client keys as one unit.
+install_awg() {
+    local src="${TMPD}/awg" restart=0 enabled=0
+    [[ -n "${NODE_TOOL}" ]] || return 0
+    if [[ -s "${src}/amneziawg.json" ]]; then
+        if [[ -s "${src}/server.json" ]]; then
+            enabled=1
+            if ! id -u veiltrium-awg >/dev/null 2>&1; then
+                useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin veiltrium-awg
+            fi
+            uninstall_user_ours veiltrium-awg || die "Unexpected account for veiltrium-awg; cannot safely assign the tunnel."
+            awg_service_text > "${src}/service"
+            if ! cmp -s "${src}/service" "${AWG_UNIT}" || ! cmp -s "${src}/server.json" "${AWG_SERVER}" || \
+                ! cmp -s "${NODE_TOOL}" "${NODE_BIN}" || ! awg_healthy; then restart=1; fi
+        fi
+        txn_begin amneziawg veiltrium-awg.service "${AWG_STATE}" "${AWG_SERVER}" "${AWG_UNIT}" "${NODE_BIN}" /etc/nftables.conf
+        if (( enabled == 0 || restart )); then
+            if systemctl is-active --quiet veiltrium-awg.service; then
+                traffic_collect
+                systemctl stop veiltrium-awg.service
+            fi
+        fi
+    fi
+    if ! cmp -s "${NODE_TOOL}" "${NODE_BIN}"; then
+        install -m 755 "${NODE_TOOL}" "${NODE_BIN}.new"
+        mv -f "${NODE_BIN}.new" "${NODE_BIN}"
+    fi
+    NODE_TOOL="${NODE_BIN}"
+    [[ -s "${src}/amneziawg.json" ]] || return 0
+    awg_save
+    load_awg
+    if (( enabled )); then
+        install -m 644 "${src}/service" "${AWG_UNIT}.new"
+        mv -f "${AWG_UNIT}.new" "${AWG_UNIT}"
+        systemctl daemon-reload
+        apply_firewall "${REALITY_ENABLE}"
+        systemctl enable veiltrium-awg.service >/dev/null 2>&1
+        if ! systemctl start veiltrium-awg.service || ! awg_healthy; then
+            systemctl stop veiltrium-awg.service || true
+            txn_restore amneziawg
+            AUDIT_ROLLBACK=1
+            die "AmneziaWG did not pass its startup checks. Restored previous settings and firewall."
+        fi
+        ok "AmneziaWG ${AWG_VERSION}: UDP ${AWG_LISTEN}, MTU ${AWG_LINK_MTU}, ${AWG_PEERS} active peer(s)"
+        if [[ -z "${AWG_DEV6}" ]]; then info "No suitable IPv6 uplink. IPv6 in the AmneziaWG tunnel is blocked."; fi
+        if (( restart )); then CHANGES+=("AmneziaWG"); fi
+    else
+        systemctl disable --now veiltrium-awg.service >/dev/null 2>&1 || true
+        apply_firewall "${REALITY_ENABLE}"
+        info "AmneziaWG off. Keys kept for a future AWG_ENABLE=1 install."
+    fi
+    txn_commit amneziawg
+}
+install_awg
+refresh_ru_routes
+
 # ---- Home-network probe profile ----------------------------------------------
 load_probe_env
 # a new key with new passwords: a leaked old profile can no longer sign results
@@ -6914,6 +7452,24 @@ if ! cmp -s "${SCRIPT_PATH}" "${PANEL_LIB}/veiltrium.sh"; then
     mv -f "${PANEL_LIB}/veiltrium.sh.new" "${PANEL_LIB}/veiltrium.sh"
 fi
 write_cli_wrapper   # /usr/local/bin/veiltrium
+# Keep running timers intact if their units did not change.
+install_timer() {
+    local name="$1" enabled="$2" u verb=start unit="/etc/systemd/system/veiltrium-$1"
+    for u in service timer; do
+        if ! cmp -s "${TMPD}/${name}.${u}" "${unit}.${u}"; then
+            install -m 644 "${TMPD}/${name}.${u}" "${unit}.${u}"
+            verb=restart
+        fi
+    done
+    if [[ "${verb}" == restart ]]; then systemctl daemon-reload; fi
+    if [[ "${enabled}" == 1 ]]; then
+        systemctl enable "veiltrium-${name}.timer" >/dev/null 2>&1 || true
+        systemctl "${verb}" "veiltrium-${name}.timer" >/dev/null 2>&1 || warn "Could not start the ${name} timer."
+    else
+        systemctl disable --now "veiltrium-${name}.timer" >/dev/null 2>&1 || true
+    fi
+}
+
 cat > "${TMPD}/russia-check.service" <<EOF
 # veiltrium: periodic check from Russian networks
 [Unit]
@@ -6939,21 +7495,9 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 EOF
-RC_CHANGED=0
-for u in service timer; do
-    if ! cmp -s "${TMPD}/russia-check.${u}" "/etc/systemd/system/veiltrium-russia-check.${u}"; then
-        install -m 644 "${TMPD}/russia-check.${u}" "/etc/systemd/system/veiltrium-russia-check.${u}"
-        RC_CHANGED=1
-    fi
-done
-(( RC_CHANGED == 0 )) || systemctl daemon-reload
-if [[ "${GLOBALPING}" == "1" ]]; then
-    systemctl enable veiltrium-russia-check.timer >/dev/null 2>&1 || true
-    if (( RC_CHANGED == 1 )); then systemctl restart veiltrium-russia-check.timer >/dev/null 2>&1 || true
-    else systemctl start veiltrium-russia-check.timer >/dev/null 2>&1 || true; fi
+install_timer russia-check "${GLOBALPING}"
+if [[ "${GLOBALPING}" == 1 ]]; then
     info "The check from Russia repeats every 6 hours (GLOBALPING=0 turns it off)"
-else
-    systemctl disable --now veiltrium-russia-check.timer >/dev/null 2>&1 || true
 fi
 
 # ---- Alerts: the watch timer exists only while a channel is set -----------------
@@ -6981,21 +7525,9 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 EOF
-WT_CHANGED=0
-for u in service timer; do
-    if ! cmp -s "${TMPD}/watch.${u}" "/etc/systemd/system/veiltrium-watch.${u}"; then
-        install -m 644 "${TMPD}/watch.${u}" "/etc/systemd/system/veiltrium-watch.${u}"
-        WT_CHANGED=1
-    fi
-done
-(( WT_CHANGED == 0 )) || systemctl daemon-reload
-if (( A_ENABLED == 1 )); then
-    systemctl enable veiltrium-watch.timer >/dev/null 2>&1 || true
-    if (( WT_CHANGED == 1 )); then systemctl restart veiltrium-watch.timer >/dev/null 2>&1 || true
-    else systemctl start veiltrium-watch.timer >/dev/null 2>&1 || true; fi
+install_timer watch "${A_ENABLED}"
+if [[ "${A_ENABLED}" == 1 ]]; then
     info "Alerts on: $(alert_describe); services are checked every 5 minutes (test: bash $0 --test-alert)"
-else
-    systemctl disable --now veiltrium-watch.timer >/dev/null 2>&1 || true
 fi
 
 # ---- Traffic counters: read every 5 minutes (the installed copy, its own lock) ------
@@ -7024,17 +7556,7 @@ Persistent=false
 [Install]
 WantedBy=timers.target
 EOF
-TC_CHANGED=0
-for u in service timer; do
-    if ! cmp -s "${TMPD}/traffic.${u}" "/etc/systemd/system/veiltrium-traffic.${u}"; then
-        install -m 644 "${TMPD}/traffic.${u}" "/etc/systemd/system/veiltrium-traffic.${u}"
-        TC_CHANGED=1
-    fi
-done
-(( TC_CHANGED == 0 )) || systemctl daemon-reload
-systemctl enable veiltrium-traffic.timer >/dev/null 2>&1 || true
-if (( TC_CHANGED == 1 )); then systemctl restart veiltrium-traffic.timer >/dev/null 2>&1 || true
-else systemctl start veiltrium-traffic.timer >/dev/null 2>&1 || true; fi
+install_timer traffic 1
 info "Traffic per client is counted (read every 5 minutes): bash $0 --traffic"
 
 # =============================================================================
@@ -7090,12 +7612,6 @@ else
         if [[ -n "${PANEL_NEW}" ]] && ! cmp -s "${PANEL_NEW}" "${PANEL_BIN}"; then
             install -m 755 "${PANEL_NEW}" "${PANEL_BIN}.new" && sync && mv -f "${PANEL_BIN}.new" "${PANEL_BIN}"
             RESTART_PANEL=1
-        fi
-        # the helper runs the copy of this script that installed the node
-        install -d -m 755 "${PANEL_LIB}"
-        if ! cmp -s "${SCRIPT_PATH}" "${PANEL_LIB}/veiltrium.sh"; then
-            install -m 755 "${SCRIPT_PATH}" "${PANEL_LIB}/veiltrium.sh.new"
-            mv -f "${PANEL_LIB}/veiltrium.sh.new" "${PANEL_LIB}/veiltrium.sh"
         fi
         PANEL_UNITS_BEFORE="$(cat /etc/systemd/system/veiltrium-helper.socket /etc/systemd/system/veiltrium-helper@.service \
             /etc/systemd/system/veiltrium-panel.service 2>/dev/null | sha256sum || true)"

@@ -2,7 +2,7 @@
 # Removes what Veiltrium created for the VPN. Fixed lists only: nothing is found by a
 # pattern. SSH settings, fail2ban, automatic updates, journald and the kernel hardening
 # stay (uninstall_kept_paths); so does the audit log.
-UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service
+UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
     veiltrium-panel.service veiltrium-helper.socket veiltrium-helper@.service
     veiltrium-recover.service veiltrium-scanner-block.service veiltrium-scanner-block.timer
     veiltrium-russia-check.service veiltrium-russia-check.timer
@@ -10,7 +10,7 @@ UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service
 # created by systemd-run (a change in progress, a Reality trial): gone after a stop
 UNINSTALL_RUNTIME_UNITS=(veiltrium-watchdog.timer veiltrium-watchdog.service
     veiltrium-trial-end.timer veiltrium-trial-end.service)
-UNINSTALL_USERS=(hysteria xray trusttunnel veiltrium-panel)
+UNINSTALL_USERS=(hysteria xray trusttunnel veiltrium-awg veiltrium-panel)
 
 # Every path that is removed, one per line (files, directories, binaries, unit files).
 uninstall_paths() {
@@ -159,7 +159,7 @@ uninstall_main() {
         return 0
     fi
     printf '\nThis removes Veiltrium from this server:\n'
-    info "services: hysteria-server, xray, trusttunnel, veiltrium-panel, the panel helper, the timers and recovery units"
+    info "services: hysteria-server, xray, trusttunnel, veiltrium-awg, veiltrium-panel, the panel helper, the timers and recovery units"
     info "programs: ${HY2_BIN}, ${XRAY_BIN}, ${TT_BIN}, ${PANEL_BIN}, ${SCANNER_BIN}, ${RECOVER_BIN}"
     info "settings and state: ${HY2_DIR}, ${XRAY_DIR}, ${TT_DIR}, ${SCANNER_DIR}, ${PANEL_ETC}, ${STATE_DIR}, ${PANEL_LIB}"
     info "the firewall table inet veiltrium and its lines in /etc/nftables.conf (everything but SSH becomes reachable"
@@ -175,7 +175,7 @@ uninstall_main() {
     for svc in "${UNINSTALL_RUNTIME_UNITS[@]}"; do systemctl stop "${svc}" >/dev/null 2>&1 || true; done
     systemctl stop 'veiltrium-helper@*.service' >/dev/null 2>&1 || true
     for u in veiltrium-panel.service veiltrium-helper.socket veiltrium-russia-check.timer veiltrium-scanner-block.timer veiltrium-watch.timer veiltrium-traffic.timer \
-             hysteria-server.service xray.service trusttunnel.service veiltrium-recover.service; do
+             hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service veiltrium-recover.service; do
         systemctl disable --now "${u}" >/dev/null 2>&1 || true
     done
     for u in "${UNINSTALL_UNITS[@]}"; do systemctl disable "${u}" >/dev/null 2>&1 || true; done
