@@ -117,16 +117,15 @@ TT_SHA256_AMD64="29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca9
 TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae6238"
 
 # Veiltrium web panel: this repository's own release, SHA-256 pinned like the proxies.
-# Empty sums: no release pinned yet (the panel is skipped unless PANEL_BINARY is given).
-PANEL_VERSION="panel-v0.1.10"
-PANEL_SHA256_AMD64="6541dda132ecd4977f6e13201fd31348749c9869b09822c05dfe4123607f6c11"
-PANEL_SHA256_ARM64="3c58e50616130cd263c31079320d9e3434427fff9afa6d63ed6c14c1c819b8b9"
+PANEL_VERSION="panel-v0.2.0"
+PANEL_SHA256_AMD64="e7a08e9ef15a0caafb866fb99541cd2079353d2c0b966c788acc5de32fc315db"
+PANEL_SHA256_ARM64="0d4de4ddf3aa7dffff36786a00e511760f015a68aa632a179f43bfb4f7c531d2"
 
 # The node helper is independent of the optional panel. Both are published by
 # the same component release and checked before first execution.
 AWG_VERSION="v3.1.20261221"
-NODE_SHA256_AMD64=""
-NODE_SHA256_ARM64=""
+NODE_SHA256_AMD64="0456a97b6c58d1d83af8d3c97ae11b45d24fe53343d35d4f4dee843a27bf6b8c"
+NODE_SHA256_ARM64="2ca1b4f982776aff6f947c075e52b607327130067489def84dd16a1c74d61c4d"
 NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
 AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
 AWG_PORT="${AWG_PORT:-}"                         # automatic UDP port, kept across upgrades

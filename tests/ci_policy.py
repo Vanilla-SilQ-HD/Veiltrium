@@ -17,7 +17,7 @@ CI_WORKFLOWS = {
     ".github/workflows/integration.yml", ".github/workflows/dependencies.yml",
     ".github/actionlint.yaml",
 }
-FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"}
+FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/lib/awg-fixture.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"}
 
 
 def risk(path):

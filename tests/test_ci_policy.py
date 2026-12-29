@@ -37,7 +37,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(plan(["veiltrium.sh"], draft=False)['profile'], "full")
 
     def test_installer_modules_and_builder_require_full(self):
-        for path in ("installer/modules.txt", "installer/state/node.sh", "installer/README.md",
+        for path in ("node/main.go", "node/go.mod", "installer/modules.txt", "installer/state/node.sh", "installer/README.md",
                      "tools/build-installer.py"):
             self.assertEqual(plan([path])["profile"], "full")
 
@@ -45,7 +45,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(plan(["tools/new-installer.sh"])['profile'], "full")
 
     def test_unit_tests_do_not_launch_system_suites(self):
-        self.assertEqual(plan(["tests/unit-cli.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
+        self.assertEqual(plan(["tests/unit-cli.sh", "tests/lib/awg-fixture.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
 
     def test_empty_diff_needs_no_system_install(self):
         self.assertEqual(plan([])['profile'], "fast")
@@ -139,6 +139,16 @@ class DiffHandling(unittest.TestCase):
         base = self.release_fixture()
         Path("veiltrium.sh").write_text(self.fields.replace('AMD64="aaa"', 'AMD64="ccc"'))
         self.assertTrue(release_metadata_changed(base, self.commit()))
+
+    def test_node_version_and_checksums_are_release_metadata(self):
+        self.release_fixture()
+        fields = self.fields + 'AWG_VERSION="v3.1"\nNODE_SHA256_AMD64="xxx"\nNODE_SHA256_ARM64="yyy"\n'
+        Path("veiltrium.sh").write_text(fields)
+        base = self.commit()
+        for value in ("v3.1", "xxx", "yyy"):
+            with self.subTest(value=value):
+                Path("veiltrium.sh").write_text(fields.replace(value, value + "1"))
+                self.assertTrue(release_metadata_changed(base, self.commit()))
 
     def test_deleted_installer_does_not_claim_release_metadata(self):
         base = self.release_fixture()
