@@ -142,7 +142,9 @@ main_expect() {   # the main client is not affected by anything done to the othe
     expect "main: TrustTunnel" "$(tt_case "$T_U" "$T_P")" 204
 }
 carol_expect() {   # 204 | not204
-    load_carol
+    # Disabled clients have no export. Prove the credentials saved while
+    # active no longer authenticate, then re-read the files after enabling.
+    if [[ "$1" == 204 ]]; then load_carol; fi
     expect "carol: hysteria2 ($1)" "$(hy_case "$C_H")" "$1"
     expect "carol: VLESS Reality ($1)" "$(sb_case "$W/c4.json")" "$1"
     expect "carol: TrustTunnel ($1)" "$(tt_case carol "$C_TP")" "$1"
@@ -240,6 +242,8 @@ fi
 state_is carol disabled quota || fail "carol is not disabled for the quota"
 sudo bash ./veiltrium.sh --list-clients --json - 2>/dev/null | jq -e '.clients[] | select(.name == "carol") | .period_bytes >= 1000000'
 sudo head -n1 "$CF" | grep -F 'DISABLED (quota)' > /dev/null
+if sudo grep -Eq '^(tt|hysteria2|vless)://' "$CF"; then fail "disabled client still has connection links"; fi
+if inst --qr carol > "$W/disabled-qr" 2>&1; then fail "disabled client still has QR codes"; fi
 sudo test ! -e /root/veiltrium/clients/carol.awg.conf
 sudo test ! -e /root/veiltrium/clients/carol.awg.ru.conf
 sudo test ! -e /root/veiltrium/clients/carol.tt.toml
@@ -433,6 +437,7 @@ sec_g() {
     sudo "$VT" qr main > "$W/qr.txt" 2>&1 || { cat "$W/qr.txt"; fail "veiltrium qr main failed"; }
     must 'Hysteria 2' "$W/qr.txt"
     must 'VLESS Reality' "$W/qr.txt"
+    must 'AmneziaWG' "$W/qr.txt"
     n="$(LC_ALL=C grep -c $'\xe2\x96' "$W/qr.txt" || true)"
     echo "QR block lines: $n"
     [ "$n" -gt 20 ] || { head -40 "$W/qr.txt"; fail "no QR code in the output"; }

@@ -2,7 +2,7 @@
 # Only added clients have them (never "main"). State of a client lives in its env file
 # (C_LIMIT, C_EXPIRES, C_RESET, C_STATE, C_REASON); the usage of the current period in
 # TRAFFIC_FILE (period_start, period_bytes per client, kept by traffic_collect). A disabled
-# client is left out of all three proxy configs; --enforce (also run by the traffic timer
+# client is left out of all active service configs; --enforce (also run by the traffic timer
 # when something changes) moves clients between active and disabled in ONE clients_change.
 # Weeks start on Monday, months on the 1st, days at 00:00, all UTC; an expiry date is valid
 # through the end of that day.

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +32,6 @@ type allocation struct {
 type routing struct {
 	Date    string         `json:"date"`
 	Direct  []netip.Prefix `json:"direct"`
-	Allowed string         `json:"allowed"`
 	Domains []string       `json:"domains"`
 }
 
@@ -99,40 +99,79 @@ func buildRoutes(set *netipx.IPSet, stamp time.Time) (routing, error) {
 			return routing{}, errRoutes
 		}
 	}
+	return routing{Date: stamp.Format(time.DateOnly), Direct: direct,
+		Domains: []string{"ru", "xn--p1ai", "xn--80adxhks"}}, nil
+}
+
+// Validate the cached data as well as the response. A broken or edited
+// snapshot must never silently open a wider route around the tunnel.
+func cachedRoutes(path string, now time.Time) (routing, time.Time, error) {
+	var r routing
+	if readJSON(path, &r) != nil || len(r.Direct) > 40000 {
+		return routing{}, time.Time{}, errRoutes
+	}
+	stamp, err := time.Parse(time.DateOnly, r.Date)
+	if err != nil || stamp.After(now.Add(24*time.Hour)) || now.Sub(stamp) > 45*24*time.Hour {
+		return routing{}, time.Time{}, errRoutes
+	}
+	var b netipx.IPSetBuilder
+	for _, p := range r.Direct {
+		ip := p.Addr()
+		if !p.IsValid() || p != p.Masked() || !ip.IsGlobalUnicast() || ip.IsPrivate() ||
+			(ip.Is4() && p.Bits() < 7) || (ip.Is6() && (ip.As16()[0]>>5 != 1 || p.Bits() < 18)) {
+			return routing{}, time.Time{}, errRoutes
+		}
+		b.AddPrefix(p)
+	}
+	set, err := b.IPSet()
+	if err != nil {
+		return routing{}, time.Time{}, errRoutes
+	}
+	want, err := buildRoutes(set, stamp)
+	if err != nil || !slices.Equal(want.Domains, r.Domains) || !slices.Equal(want.Direct, r.Direct) {
+		return routing{}, time.Time{}, errRoutes
+	}
+	return r, stamp, nil
+}
+
+// Split configurations contain more specific routes, so awg-quick will not
+// install the usual /0 policy rule. Keep the actual endpoint on the uplink.
+func (r routing) allowedIPs(endpoint string) (string, error) {
+	ip, err := netip.ParseAddr(endpoint)
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
+		return "", errors.New("invalid tunnel endpoint")
+	}
 	var through netipx.IPSetBuilder
 	through.AddPrefix(netip.MustParsePrefix("0.0.0.0/0"))
 	through.AddPrefix(netip.MustParsePrefix("::/0"))
-	through.RemoveSet(set)
+	for _, p := range r.Direct {
+		through.RemovePrefix(p)
+	}
+	through.Remove(ip)
 	via, err := through.IPSet()
 	if err != nil {
-		return routing{}, err
+		return "", err
 	}
-	var allowed []string
+	var allowed strings.Builder
 	for _, p := range via.Prefixes() {
-		allowed = append(allowed, p.String())
+		if allowed.Len() != 0 {
+			allowed.WriteString(", ")
+		}
+		allowed.WriteString(p.String())
+		if allowed.Len() > 1200000 {
+			return "", errRoutes
+		}
 	}
-	result := routing{Date: stamp.Format(time.DateOnly), Direct: direct, Allowed: strings.Join(allowed, ", "),
-		Domains: []string{"ru", "xn--p1ai", "xn--80adxhks"}}
-	if len(result.Allowed) > 1200000 {
-		return routing{}, errRoutes
-	}
-	return result, nil
+	return allowed.String(), nil
 }
 
 // Refresh only on explicit installer runs. The client never fetches a remote
 // policy while connecting. A missing or expired policy means a full tunnel.
 func refresh(path string) error {
 	now := time.Now().UTC()
-	var old routing
-	stamp := time.Time{}
-	if readJSON(path, &old) == nil && len(old.Direct) > 3000 && old.Allowed != "" && len(old.Domains) > 0 {
-		stamp, _ = time.Parse(time.DateOnly, old.Date)
-		if stamp.After(now.Add(24 * time.Hour)) {
-			stamp = time.Time{}
-		}
-		if now.Sub(stamp) < 7*24*time.Hour {
-			return nil
-		}
+	old, stamp, cachedErr := cachedRoutes(path, now)
+	if cachedErr == nil && now.Sub(stamp) < 7*24*time.Hour {
+		return nil
 	}
 	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Get(ripeURL)
@@ -142,13 +181,16 @@ func refresh(path string) error {
 			var next routing
 			next, err = parseAllocation(res.Body, now)
 			if err == nil {
+				if cachedErr == nil && next.Date <= old.Date {
+					return nil
+				}
 				return writeJSON(path, next)
 			}
 		} else {
 			err = fmt.Errorf("RIPEstat HTTP status %d", res.StatusCode)
 		}
 	}
-	if now.Sub(stamp) <= 45*24*time.Hour {
+	if cachedErr == nil {
 		fmt.Fprintf(os.Stderr, "RU routes: keeping the last verified list from %s (%v)\n", old.Date, err)
 		return nil
 	}

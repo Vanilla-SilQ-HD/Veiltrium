@@ -4,9 +4,11 @@
 #  https://github.com/Vanilla-SilQ-HD/Veiltrium
 #
 #  veiltrium.sh: self-contained, hardened installer for Hysteria 2,
-#  VLESS Reality (Xray), TrustTunnel and AmneziaWG on Ubuntu 24.04 or 26.04. No
-#  third-party panels or install scripts: only the official release binaries,
-#  SHA-256 pinned.
+#  VLESS Reality (Xray), TrustTunnel and AmneziaWG on Ubuntu 24.04 or 26.04.
+#  Upstream proxy binaries and Veiltrium components are SHA-256 pinned.
+#  Generated from installer/modules.txt by tools/build-installer.py.
+#  New supported nodes try AmneziaWG and offer direct RU profiles. Use
+#  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
@@ -127,7 +129,7 @@ NODE_SHA256_AMD64=""
 NODE_SHA256_ARM64=""
 NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
 AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
-AWG_PORT="${AWG_PORT:-}"                         # automatic high UDP port, kept across upgrades
+AWG_PORT="${AWG_PORT:-}"                         # automatic UDP port, kept across upgrades
 AWG_MTU="${AWG_MTU:-}"                           # auto from egress MTU, or an explicit safe value
 RU_BYPASS="${RU_BYPASS:-}"                       # new nodes: direct Russian routes, 0: full tunnel
 HY2_PORT_GIVEN="${HY2_PORT:+1}"

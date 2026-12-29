@@ -212,6 +212,25 @@ func roster(r io.Reader) (map[string]bool, error) {
 	return active, scanner.Err()
 }
 
+// Encrypted backups must agree with the registry. Never replace a missing
+// identity or reactivate a disabled peer while restoring a snapshot.
+func verifyRoster(path string, input io.Reader) error {
+	s, err := load(path)
+	if err != nil {
+		return err
+	}
+	active, err := roster(input)
+	if err != nil || len(active) != len(s.Clients) {
+		return errState
+	}
+	for name, enabled := range active {
+		if c, ok := s.Clients[name]; !ok || c.Disabled == enabled {
+			return errState
+		}
+	}
+	return nil
+}
+
 // Keep addresses stable across sorting, removal, disable, key rotation and import.
 func (s *state) reconcile(active map[string]bool, rotate bool, reset string) error {
 	if _, ok := active[reset]; reset != "" && (!ok || reset == "main") {

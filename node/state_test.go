@@ -85,6 +85,14 @@ func TestPlanAndImport(t *testing.T) {
 	if err := readJSON(filepath.Join(d, "server.json"), &cfg); err != nil || cfg.validate() != nil {
 		t.Fatal("server config missing")
 	}
+	if err := verifyRoster(path, strings.NewReader("alice disabled\nzed active\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "alice disabled\n", "alex disabled\nzed active\n", "alice active\nzed active\n"} {
+		if verifyRoster(path, strings.NewReader(bad)) == nil {
+			t.Fatal("inconsistent backup accepted")
+		}
+	}
 	if err := run([]string{"same-node", path, path}); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,8 +67,30 @@ func TestRoutingPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(t.TempDir(), "routes.json")
+	if err := writeJSON(path, policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cachedRoutes(path, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cachedRoutes(path, now.AddDate(0, 0, 46)); err == nil {
+		t.Fatal("expired cache accepted")
+	}
+	tampered := policy
+	tampered.Domains = []string{"com"}
+	if err := writeJSON(path, tampered); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cachedRoutes(path, now); err == nil {
+		t.Fatal("modified cache accepted")
+	}
+	allowed, err := policy.allowedIPs("198.51.100.7")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var through netipx.IPSetBuilder
-	for _, s := range strings.Split(policy.Allowed, ", ") {
+	for _, s := range strings.Split(allowed, ", ") {
 		through.AddPrefix(netip.MustParsePrefix(s))
 	}
 	set, err := through.IPSet()
@@ -78,6 +101,7 @@ func TestRoutingPolicy(t *testing.T) {
 		ip   string
 		want bool
 	}{
+		{"198.51.100.7", false}, {"198.51.100.6", true}, {"198.51.100.8", true},
 		{"1.1.1.1", true}, {"8.8.8.8", true}, {"40.0.0.1", false}, {"40.0.15.255", false}, {"40.0.16.0", true},
 		{"2a00::1", false}, {"2a00:1::1", true}, {"::1", true}, {"2606:4700:4700::1111", true},
 	} {

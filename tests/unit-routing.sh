@@ -59,9 +59,9 @@ if [[ -n "${VT_TEST_POLICY:-}" ]]; then
     cp "$VT_TEST_POLICY" "$RU_ROUTES"
 else
     jq -nc --arg date "$(date -u +%F)" '
-        {date:$date, domains:["ru","xn--p1ai"],
-         direct:([range(9000) | "198.\((. / 256 | floor)).\(.%256).0/24"] + ["2001:db8::/32"]),
-         allowed:"0.0.0.0/1, 128.0.0.0/2, ::/0"}' > "$RU_ROUTES"
+        {date:$date, domains:["ru","xn--p1ai","xn--80adxhks"],
+         direct:([range(8192) | "\(40+(. / 2048 | floor)).\((. / 8 | floor)%256).\((.%8)*32).0/20"] +
+                 [range(1;601) | "2a00:\(.)0::/30"])}' > "$RU_ROUTES"
 fi
 load_ru_routes; [[ "$RU_READY" == 1 ]]
 write_client_files

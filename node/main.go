@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"time"
 )
 
 func plan(args []string, input io.Reader) error {
@@ -103,6 +104,19 @@ func run(args []string) error {
 		if len(args) == 1 {
 			return refresh(args[0])
 		}
+	case "routes-date":
+		if len(args) == 1 {
+			policy, _, err := cachedRoutes(args[0], time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			fmt.Println(policy.Date)
+			return nil
+		}
+	case "verify-roster":
+		if len(args) == 1 {
+			return verifyRoster(args[0], os.Stdin)
+		}
 	case "same-node":
 		if len(args) == 2 {
 			a, err := load(args[0])
@@ -138,11 +152,14 @@ func run(args []string) error {
 			}
 			allowed := "0.0.0.0/0, ::/0"
 			if len(args) == 4 {
-				var policy routing
-				if err := readJSON(args[3], &policy); err != nil {
+				policy, _, err := cachedRoutes(args[3], time.Now().UTC())
+				if err != nil {
 					return err
 				}
-				allowed = policy.Allowed
+				allowed, err = policy.allowedIPs(args[2])
+				if err != nil {
+					return err
+				}
 			}
 			return s.profile(os.Stdout, args[1], args[2], allowed)
 		}

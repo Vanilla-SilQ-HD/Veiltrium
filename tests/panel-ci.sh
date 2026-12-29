@@ -184,6 +184,8 @@ jq -s -e 'map(.step // empty) | index("check-hysteria") != null and index("commi
 tail -n 1 "$W/add.ndjson" | jq -e '.result.ok == true and .result.name == "web1"'
 test "$(code -b "$J" "$U/api/clients/web1")" = 200
 jq -e '.name == "web1" and (.hysteria2.link | startswith("hysteria2://web1:"))' "$W/body"
+jq -e '(.amneziawg.config | startswith("[Interface]")) and (.trusttunnel.config | contains("[endpoint]"))
+    and ((.routing.ru_direct | not) or (.amneziawg.config_ru | contains("AllowedIPs = ")))' "$W/body" >/dev/null
 L="$(jq -r .hysteria2.link "$W/body")"
 printf 'server: "%s"\nsocks5:\n  listen: 127.0.0.1:18121\n' "$(printf '%s' "$L" | sed -E 's#@[^:/]+:#@127.0.0.1:#')" > "$W/h.yaml"
 /usr/local/bin/hysteria client -c "$W/h.yaml" > "$W/h.log" 2>&1 &

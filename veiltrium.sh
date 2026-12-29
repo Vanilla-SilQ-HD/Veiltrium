@@ -4,9 +4,11 @@
 #  https://github.com/Vanilla-SilQ-HD/Veiltrium
 #
 #  veiltrium.sh: self-contained, hardened installer for Hysteria 2,
-#  VLESS Reality (Xray), TrustTunnel and AmneziaWG on Ubuntu 24.04 or 26.04. No
-#  third-party panels or install scripts: only the official release binaries,
-#  SHA-256 pinned.
+#  VLESS Reality (Xray), TrustTunnel and AmneziaWG on Ubuntu 24.04 or 26.04.
+#  Upstream proxy binaries and Veiltrium components are SHA-256 pinned.
+#  Generated from installer/modules.txt by tools/build-installer.py.
+#  New supported nodes try AmneziaWG and offer direct RU profiles. Use
+#  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
@@ -127,7 +129,7 @@ NODE_SHA256_AMD64=""
 NODE_SHA256_ARM64=""
 NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
 AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
-AWG_PORT="${AWG_PORT:-}"                         # automatic high UDP port, kept across upgrades
+AWG_PORT="${AWG_PORT:-}"                         # automatic UDP port, kept across upgrades
 AWG_MTU="${AWG_MTU:-}"                           # auto from egress MTU, or an explicit safe value
 RU_BYPASS="${RU_BYPASS:-}"                       # new nodes: direct Russian routes, 0: full tunnel
 HY2_PORT_GIVEN="${HY2_PORT:+1}"
@@ -3397,7 +3399,7 @@ clients_change() {
 # Only added clients have them (never "main"). State of a client lives in its env file
 # (C_LIMIT, C_EXPIRES, C_RESET, C_STATE, C_REASON); the usage of the current period in
 # TRAFFIC_FILE (period_start, period_bytes per client, kept by traffic_collect). A disabled
-# client is left out of all three proxy configs; --enforce (also run by the traffic timer
+# client is left out of all active service configs; --enforce (also run by the traffic timer
 # when something changes) moves clients between active and disabled in ONE clients_change.
 # Weeks start on Monday, months on the 1st, days at 00:00, all UTC; an expiry date is valid
 # through the end of that day.
@@ -3999,7 +4001,7 @@ export_meta_ok() {
 # Used on the source before packing and on the target after unpacking. Prints the reason
 # on failure.
 export_tree_ok() {
-    local d="$1" f rel n sni cnt line want
+    local d="$1" f rel n sni cnt line want state roster=""
     local -a files=()
     while IFS= read -r -d '' f; do files+=("${f#"${d}/"}"); done < <(find "${d}" -type f -print0)
     for rel in "${files[@]}"; do
@@ -4011,8 +4013,7 @@ export_tree_ok() {
             reality/reality.env) env_file_ok "${f}" "R_UUID R_PRIV R_PUB R_SID R_SITE" "R_STATS_PORT R_ADMIN_UUID" || { echo "bad ${rel}"; return 1; } ;;
             trusttunnel/node.env) env_file_ok "${f}" "T_USER T_PASS T_SNI" "T_IPV6 T_STATS_PORT" || { echo "bad ${rel}"; return 1; } ;;
             veiltrium/node.env) env_file_ok "${f}" "" "N_NAME N_GLOBALPING N_STANDBY N_PANEL_VPN N_RU_BYPASS" || { echo "bad ${rel}"; return 1; } ;;
-            veiltrium/amneziawg.json)
-                "${NODE_TOOL:-${NODE_BIN}}" info "${f}" >/dev/null 2>&1 || { echo "bad ${rel}"; return 1; } ;;
+            veiltrium/amneziawg.json) ;;  # checked against all clients below
             veiltrium/probe.env) env_file_ok "${f}" "PROBE_KEY PROBE_SERVER" "" || { echo "bad ${rel}"; return 1; } ;;
             veiltrium/reality-candidates)
                 cnt=0
@@ -4025,9 +4026,15 @@ export_tree_ok() {
             clients/*.env)
                 env_file_ok "${f}" "C_NAME C_UUID C_HY2_PASS C_TT_PASS" "C_CREATED C_LIMIT C_EXPIRES C_RESET C_STATE C_REASON" || { echo "bad ${rel}"; return 1; }
                 n="$(env_get "${f}" C_NAME)"
+                state="$(env_get "${f}" C_STATE)"
+                roster+="${n} ${state:-active}"$'\n'
                 [[ "clients/${n}.env" == "${rel}" ]] || { echo "the client name in ${rel} does not match its file name"; return 1; } ;;
         esac
     done
+    if [[ -f "${d}/veiltrium/amneziawg.json" ]]; then
+        printf '%s' "${roster}" | "${NODE_TOOL:-${NODE_BIN}}" verify-roster "${d}/veiltrium/amneziawg.json" >/dev/null 2>&1 \
+            || { echo "AmneziaWG keys and the client registry do not match"; return 1; }
+    fi
     for rel in hysteria/node.env hysteria/server.crt hysteria/server.key meta; do
         [[ -f "${d}/${rel}" ]] || { echo "${rel} is missing"; return 1; }
     done
@@ -4099,7 +4106,7 @@ export_node() {
     rm -rf -- "${d}" "${TMPD}/export.tar"
     printf '\nExported this node to %s (%s bytes, mode 600; AES-256-CBC, PBKDF2).\n' "${out}" "$(stat -c %s -- "${out}")"
     printf '  Hysteria%s: keys, passwords, server names, certificates, %s added client(s).\n' \
-        "$([[ -s "${XRAY_STATE}" ]] && echo ", Reality")$([[ -s "${TT_STATE}" ]] && echo ", TrustTunnel")" "$(count_clients)"
+        "$([[ -s "${XRAY_STATE}" ]] && echo ", Reality")$([[ -s "${TT_STATE}" ]] && echo ", TrustTunnel")$([[ -s "${AWG_STATE}" ]] && echo ", AmneziaWG")" "$(count_clients)"
     printf '\nNext:\n'
     printf '  1. copy the file to the new server, e.g.  scp %s root@NEW_IP:/root/\n' "${out}"
     printf '  2. on the new server, as root:  bash veiltrium.sh --import /root/%s\n' "${out##*/}"
@@ -5226,10 +5233,7 @@ awg_status_json() {
 load_ru_routes() {
     RU_READY=0; RU_DATE=""
     [[ "${RU_BYPASS}" == 1 && -s "${RU_ROUTES}" ]] || return 0
-    RU_DATE="$(jq -er 'select((.direct|length)>3000 and (.domains|length)>0 and (.allowed|length)>0)
-        | .date | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
-        | select((. + "T00:00:00Z"|fromdateiso8601) >= now-45*86400 and (. + "T00:00:00Z"|fromdateiso8601) <= now+86400)' \
-        "${RU_ROUTES}" 2>/dev/null || true)"
+    RU_DATE="$("${NODE_BIN}" routes-date "${RU_ROUTES}" 2>/dev/null || true)"
     if [[ -n "${RU_DATE}" ]]; then RU_READY=1; fi
     return 0
 }

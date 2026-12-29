@@ -4,10 +4,7 @@
 load_ru_routes() {
     RU_READY=0; RU_DATE=""
     [[ "${RU_BYPASS}" == 1 && -s "${RU_ROUTES}" ]] || return 0
-    RU_DATE="$(jq -er 'select((.direct|length)>3000 and (.domains|length)>0 and (.allowed|length)>0)
-        | .date | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
-        | select((. + "T00:00:00Z"|fromdateiso8601) >= now-45*86400 and (. + "T00:00:00Z"|fromdateiso8601) <= now+86400)' \
-        "${RU_ROUTES}" 2>/dev/null || true)"
+    RU_DATE="$("${NODE_BIN}" routes-date "${RU_ROUTES}" 2>/dev/null || true)"
     if [[ -n "${RU_DATE}" ]]; then RU_READY=1; fi
     return 0
 }

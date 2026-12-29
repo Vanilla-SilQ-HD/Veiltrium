@@ -95,6 +95,18 @@ device ping -q -c 2 -W 4 "$gateway" >/dev/null
 device ping -q -M do -s "$((mtu-28))" -c 1 -W 3 "$gateway" >/dev/null
 if [[ -s "$d/direct.conf" ]]; then
     apply "$d/direct.conf"
+    # Mirror split routes without thousands of ip(8) subprocesses. A bad
+    # endpoint exception would capture the server itself as a /32 or /31.
+    sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | tr ',' '\n' |
+        awk '/^[ ]*[0-9]+\./ {print "route add " $1 " dev vtphone table 45123"}' > "$d/ipv4.batch"
+    device ip -batch "$d/ipv4.batch"
+    device ip rule add pref 2000 table 45123
+    device ip route get 192.0.2.1 | grep -q 'dev wan'
+    device ip route get 1.1.1.1 | grep -q 'dev vtphone'
+    direct_ip="$(jq -r '.direct[0] | split("/")[0]' "$routes")"
+    device ip route get "$direct_ip" | grep -q 'dev wan'
+    device ip rule del pref 2000
+    device ip route flush table 45123
     device ping -q -c 1 -W 4 "$gateway" >/dev/null
 fi
 sleep 2
