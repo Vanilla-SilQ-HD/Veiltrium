@@ -10,7 +10,7 @@ import subprocess
 CRITICAL = {
     "veiltrium.sh", "tools/keenetic-vpn-probe.sh",
     ".github/workflows/panel-release.yml", ".github/workflows/installer-release.yml",
-    "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh",
+    "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh",
 }
 CI_WORKFLOWS = {
     ".github/workflows/fast.yml", ".github/workflows/e2e.yml",

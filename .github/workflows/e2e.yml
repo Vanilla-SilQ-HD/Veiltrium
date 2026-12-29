@@ -80,21 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Emulate a fresh VPS (sshd with password and root login)
-        run: |
-          set -euo pipefail
-          sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
-            -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
-          printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo rm -rf /var/lib/apt/lists/*
-          sudo apt-get -q update
-          # The desktop-only Firefox snap transition aborts when the runner cannot reach the Snap Store.
-          sudo apt-get -y remove firefox || true
-          sudo apt-get -q install -y openssh-server sshpass busybox
-          printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' | sudo tee /etc/ssh/sshd_config.d/50-provider.conf
-          sudo systemctl enable --now ssh.socket 2>/dev/null || true
-          sudo systemctl start ssh.service || true
-          sudo sshd -T | grep -E '^(port|passwordauthentication|permitrootlogin|persourcepenalties) '
-          test -n "$(ss -Htln 'sport = :22')"
+        run: bash tests/prepare-vps-ci.sh
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -793,18 +779,7 @@ jobs:
           fetch-depth: 0
 
       - name: Emulate a fresh VPS
-        run: |
-          set -euo pipefail
-          sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
-            -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
-          printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo rm -rf /var/lib/apt/lists/*
-          sudo apt-get -q update
-          sudo apt-get -y remove firefox || true
-          sudo apt-get -q install -y openssh-server
-          printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' | sudo tee /etc/ssh/sshd_config.d/50-provider.conf
-          sudo systemctl enable --now ssh.socket 2>/dev/null || true
-          sudo systemctl start ssh.service || true
+        run: bash tests/prepare-vps-ci.sh
 
       - name: Install the release in use
         env:
@@ -821,7 +796,7 @@ jobs:
           echo "VT_TEST_REALITY_PORT=$port" >> "$GITHUB_ENV"
           sudo env NEEDRESTART_SUSPEND=1 HY2_AUTO_REBOOT=0 VT_AUTO_REBOOT=0 REALITY_PORT="$port" bash /tmp/old.sh >/dev/null
           # a client of the old version must survive the move too
-          sudo env NEEDRESTART_SUSPEND=1 bash /tmp/old.sh --add-client anna > /tmp/old-add.log 2>&1 || { cat /tmp/old-add.log; exit 1; }
+          sudo env NEEDRESTART_SUSPEND=1 bash /tmp/old.sh --add-client anna >/dev/null
 
       - name: Upgrade to this version (moves the node to the Veiltrium names)
         run: |

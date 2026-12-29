@@ -27,7 +27,7 @@ class Routing(unittest.TestCase):
     def test_installer_and_full_only_files_require_full(self):
         for path in ("veiltrium.sh", "tools/keenetic-vpn-probe.sh", ".github/workflows/panel-release.yml",
                      ".github/workflows/installer-release.yml", "tests/reselect-ci.sh", "tests/probe-ci.sh",
-                     "tests/longconn.sh", "tests/sites-setup.sh"):
+                     "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan(["README.md", path])['profile'], "full")
 
