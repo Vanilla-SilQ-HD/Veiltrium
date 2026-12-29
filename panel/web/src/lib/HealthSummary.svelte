@@ -43,6 +43,7 @@
         <li><span class="font-medium">{name}</span>: {t('health.probe.' + (known.includes(state) ? state : 'untested'))}
           <span class="block text-xs text-muted">{date(at)}</span></li>
       {/each}
+      {#if st.amneziawg}<li><span class="font-medium">AmneziaWG 3.1</span> · {t('health.awg')}</li>{/if}
     </ul>
     <p class="text-xs text-muted">{t('health.expiry', { days: st.home_max_age_days ?? 14 })}</p>
   </details>

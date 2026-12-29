@@ -123,7 +123,7 @@
       <div class="flex flex-col gap-1 rounded-xl border border-line bg-surface p-4">
         <span class="text-xs text-muted">{t('ov.services')}</span>
         <span class="text-xl font-semibold">{t('ov.servicesValue', { n: services.filter((s) => s === 'active').length, total: services.length })}</span>
-        <span class="text-xs text-muted">{t('ov.servicesNote')}</span>
+        <span class="text-xs text-muted">{protocols.map((p) => p.name).join(', ')}</span>
       </div>
       <div class="flex flex-col gap-1 rounded-xl border border-line bg-surface p-4">
         <span class="text-xs text-muted">{t('ov.clients')}</span>
@@ -188,9 +188,9 @@
       {#each protocols as p (p.name)}
         <div class="flex flex-col gap-3.5 rounded-xl border border-line bg-surface p-[18px]">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-[15px] font-semibold">{p.name}</span>
+            <h3 class="m-0 text-[15px] font-semibold">{p.name}</h3>
             <span class="inline-flex items-center gap-1.5 text-xs {p.svc === 'active' ? 'text-ok' : 'text-danger'}">
-              <span class="h-[7px] w-[7px] rounded-full {p.svc === 'active' ? 'bg-ok' : 'bg-danger'}"></span>{p.svc}</span>
+              <span class="h-[7px] w-[7px] rounded-full {p.svc === 'active' ? 'bg-ok' : 'bg-danger'}"></span>{p.svc === 'active' ? t('ov.up') : t('ov.down')}</span>
           </div>
           <dl class="m-0 grid grid-cols-2 gap-x-3 gap-y-2.5 text-[13px]">
             <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.port')}</dt><dd class="m-0 font-mono">{p.port}</dd></div>
@@ -198,8 +198,8 @@
               <div><dt class="text-[11px] uppercase tracking-wider text-muted">MTU</dt><dd class="m-0 font-mono">{p.mtu}</dd></div>
               <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.peers')}</dt><dd class="m-0">{p.peers}</dd></div>
             {:else}
-            <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.serverName')}</dt><dd class="m-0 font-mono break-all">{p.sni}</dd></div>
-            <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.tls')}</dt><dd class="m-0">{p.tls}</dd></div>
+              <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.serverName')}</dt><dd class="m-0 font-mono break-all">{p.sni}</dd></div>
+              <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.tls')}</dt><dd class="m-0">{p.tls}</dd></div>
             {/if}
             <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.version')}</dt><dd class="m-0 font-mono">{p.version}</dd></div>
           </dl>
