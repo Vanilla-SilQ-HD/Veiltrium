@@ -4,6 +4,15 @@ export function fresh(iso, now, maxAge) {
   return Number.isFinite(ts) && ts <= now + 300000 && now - ts <= maxAge;
 }
 
+// Include AmneziaWG readiness in service health without simulating a home probe.
+export function serviceHealth(st) {
+  const names = [
+    st.hysteria2 && 'hysteria-server', st.reality && 'xray', st.trusttunnel && 'trusttunnel',
+    st.amneziawg && 'veiltrium-awg',
+  ].filter(Boolean);
+  return names.map((name) => name === 'veiltrium-awg' && !st.amneziawg.ready ? 'failed' : st.services?.[name]);
+}
+
 export function health(st, now = Date.now()) {
   const protocols = [
     ['hysteria-server', st.hysteria2, 'home_network', 'home_checked_at'],
@@ -11,8 +20,8 @@ export function health(st, now = Date.now()) {
     ['trusttunnel', st.trusttunnel, 'home_network_h2', 'home_checked_at_h2'],
     ['trusttunnel', st.trusttunnel, 'home_network_h3', 'home_checked_at_h3'],
   ].filter(([, p]) => p);
-  const services = [...new Set(protocols.map(([name]) => name))];
-  const active = services.filter((name) => st.services?.[name] === 'active').length;
+  const services = serviceHealth(st);
+  const active = services.filter((state) => state === 'active').length;
   const homeAge = (st.home_max_age_days ?? 14) * 86400000;
   const tested = protocols.filter(([, p, key, date]) => fresh(p[date], now, homeAge) && p[key] !== 'route_unverified');
   const good = tested.filter(([, p, key]) => p[key] === 'ok');

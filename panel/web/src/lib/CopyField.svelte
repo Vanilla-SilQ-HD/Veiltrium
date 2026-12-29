@@ -25,7 +25,7 @@
     <span class="text-[11px] text-muted">{hint}</span>
   </div>
   <div class="flex items-stretch gap-2">
-    <code class="min-w-0 flex-1 overflow-x-auto rounded-lg border border-line bg-bg px-3 py-2.5 font-mono text-xs
+    <code class="max-h-64 min-w-0 flex-1 overflow-auto rounded-lg border border-line bg-bg px-3 py-2.5 font-mono text-xs
       {multiline ? 'whitespace-pre' : 'whitespace-nowrap'}">{shown}</code>
     <button type="button" onclick={copy} aria-label={t('common.copy', { what: title })}
       class="flex w-11 shrink-0 items-center justify-center rounded-lg border border-line text-fg">

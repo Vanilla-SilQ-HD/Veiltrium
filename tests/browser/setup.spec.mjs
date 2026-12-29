@@ -106,6 +106,41 @@ for (const [lang, t] of Object.entries({ en, ru })) {
       await expect(wizard(page)).not.toContainText(client().vless.link);
     });
 
+    test('AmneziaWG export uses the chosen route and QR only for full tunnel', async ({ page }) => {
+      const account = { ...client('alice'), routing: { ru_direct: true, date: '2026-12-28' },
+        amneziawg: { config: '[Interface]\nPrivateKey = synthetic-full',
+          config_ru: '[Interface]\nPrivateKey = synthetic-split\nAllowedIPs = ' + '10.0.0.0/8, '.repeat(20000),
+          ip_list: [{ hostname: '198.51.100.0/24' }] } };
+      await page.route('**/api/clients/alice', route => route.fulfill({ json: account }));
+      await page.getByRole('button').filter({ hasText: 'alice' }).click();
+      await expect(page.getByRole('region', { name: 'alice', exact: true })).toBeVisible();
+      await page.getByLabel(t['setup.devicePrompt'], { exact: true }).selectOption('linux');
+      await next(page);
+      await page.getByLabel(t['setup.appPrompt'], { exact: true }).selectOption('amneziawg');
+      await expect(wizard(page)).toContainText('2026-12-28');
+      await next(page);
+      await expect(wizard(page)).not.toContainText('synthetic-split');
+      const dl = page.waitForEvent('download');
+      await wizard(page).getByRole('button', { name: t['setup.conf'], exact: true }).click();
+      const f = await dl;
+      expect(f.suggestedFilename()).toBe('vt-alice-ru.conf');
+      const chunks = [];
+      for await (const chunk of await f.createReadStream()) chunks.push(chunk);
+      expect(Buffer.concat(chunks).toString()).toBe(account.amneziawg.config_ru);
+      await wizard(page).getByRole('button', { name: t['setup.reveal'], exact: true }).click();
+      await expect(wizard(page)).toContainText('synthetic-split');
+      await expect(wizard(page).getByRole('img')).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await wizard(page).getByRole('button', { name: t['setup.back'], exact: true }).click();
+      await page.getByLabel(t['setup.route'], { exact: true }).selectOption('full');
+      await next(page);
+      await expect(wizard(page)).not.toContainText('synthetic-full');
+      await wizard(page).getByRole('button', { name: t['setup.reveal'], exact: true }).click();
+      await expect(wizard(page)).toContainText('synthetic-full');
+      await expect(wizard(page).getByRole('img')).toBeVisible();
+      await expect(wizard(page)).not.toContainText('synthetic-split');
+    });
+
     test('guide and client card fit the viewport at each step', async ({ page }) => {
       for (let step = 1; step <= 4; step++) {
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

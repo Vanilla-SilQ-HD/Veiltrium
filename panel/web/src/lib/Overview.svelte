@@ -5,7 +5,7 @@
   import Icon from './Icon.svelte';
   import HealthSummary from './HealthSummary.svelte';
   import Standby from './Standby.svelte';
-  import { fresh } from './health.js';
+  import { fresh, serviceHealth } from './health.js';
   import { bytes, mib } from './format.js';
 
   let { onAuthLost, onClients } = $props();
@@ -44,9 +44,7 @@
   const good =(v) => v === 'ok' || v === 'verified';
 
   // a protocol that is switched off is not a service that is down
-  let services = $derived(st ? Object.entries(st.services)
-    .filter(([k]) => (k !== 'xray' || st.reality) && (k !== 'trusttunnel' || st.trusttunnel))
-    .map(([, v]) => v) : []);
+  let services = $derived(st ? serviceHealth(st) : []);
   // the last check from Russian networks (Globalping): reachable | partly | blocked | unchecked
   let ru = $derived(st?.russia ?? null);
   let ruState = $derived(!st ? '' : !st.globalping && !ru ? 'off' : !fresh(ru?.checked_at, now, 12 * 3600000) ? 'stale' : (ru?.verdict ?? 'unchecked'));
@@ -80,6 +78,7 @@
     p.push(`${st.hysteria2.port}/UDP`);
     if (st.reality) p.push(`${st.reality.port}/TCP`);
     if (st.trusttunnel) p.push(`${st.trusttunnel.port}/TCP+UDP`);
+    if (st.amneziawg) p.push(`${st.amneziawg.port}/UDP`);
     return p.join(', ');
   });
   let protocols = $derived(st ? [
@@ -95,6 +94,9 @@
       sni: st.trusttunnel.hostname, tls: t('ov.tlsLink'), version: st.versions.trusttunnel, check: st.last_install_check?.trusttunnel_h2,
       home: t('ov.homeCheckTT', { h2: homeText(st.trusttunnel.home_network_h2), h3: homeText(st.trusttunnel.home_network_h3) }),
       homeOk: good(st.trusttunnel.home_network_h2), homeKnown: st.trusttunnel.home_network_h2 !== 'untested' },
+    st.amneziawg && { name: 'AmneziaWG 3.1', awg: true, svc: st.amneziawg.ready ? st.services['veiltrium-awg'] : 'failed',
+      port: `${st.amneziawg.port}/UDP`, version: st.amneziawg.version, mtu: st.amneziawg.mtu, peers: st.amneziawg.active_peers,
+      ipv6: st.amneziawg.ipv6 },
   ].filter(Boolean) : []);
 </script>
 
@@ -177,6 +179,11 @@
     {/if}
 
     <h2 class="m-0 mt-2 text-[15px] font-semibold">{t('ov.protocols')}</h2>
+    {#if st.routing?.requested}
+      <p class="m-0 text-sm {st.routing.ru_direct ? 'text-muted' : 'text-warn'}">
+        {st.routing.ru_direct ? t('ov.routes', { date: st.routing.date }) : t('setup.noList')}
+      </p>
+    {/if}
     <div class="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3">
       {#each protocols as p (p.name)}
         <div class="flex flex-col gap-3.5 rounded-xl border border-line bg-surface p-[18px]">
@@ -187,11 +194,19 @@
           </div>
           <dl class="m-0 grid grid-cols-2 gap-x-3 gap-y-2.5 text-[13px]">
             <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.port')}</dt><dd class="m-0 font-mono">{p.port}</dd></div>
+            {#if p.awg}
+              <div><dt class="text-[11px] uppercase tracking-wider text-muted">MTU</dt><dd class="m-0 font-mono">{p.mtu}</dd></div>
+              <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.peers')}</dt><dd class="m-0">{p.peers}</dd></div>
+            {:else}
             <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.serverName')}</dt><dd class="m-0 font-mono break-all">{p.sni}</dd></div>
             <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.tls')}</dt><dd class="m-0">{p.tls}</dd></div>
+            {/if}
             <div><dt class="text-[11px] uppercase tracking-wider text-muted">{t('ov.version')}</dt><dd class="m-0 font-mono">{p.version}</dd></div>
           </dl>
           <div class="flex flex-wrap gap-2">
+            {#if p.awg}
+              <span class="text-xs text-muted">{p.ipv6 ? t('ov.dual') : t('ov.ipv4')}</span>
+            {/if}
             {#if p.check}
               <span class="rounded-full px-2.5 py-0.5 text-xs {good(p.check) ? 'bg-ok-soft text-ok' : 'bg-warn-soft text-warn'}">
                 {t('ov.serverCheck', { state: p.check })}</span>
