@@ -100,8 +100,8 @@ awg_healthy() {
         && jq -e --argjson port "${AWG_LISTEN}" --slurpfile srv "${AWG_SERVER}" '
             .port == $port and (.time >= now - 20 and .time <= now + 5)
             and (.clients | keys) == ($srv[0].peers | keys)' "${AWG_STATS}" >/dev/null 2>&1 \
-        && ip link show up dev vtawg0 2>/dev/null | grep -q 'vtawg0:' \
-        && ss -Hulpn "sport = :${AWG_LISTEN}" 2>/dev/null | grep -q '"veiltrium-node"'
+        && ip link show up dev vtawg0 2>/dev/null | grep -F 'vtawg0:' >/dev/null \
+        && ss -Hulpn "sport = :${AWG_LISTEN}" 2>/dev/null | grep -F '"veiltrium-node"' >/dev/null
 }
 
 awg_service_text() {

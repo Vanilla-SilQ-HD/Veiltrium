@@ -56,7 +56,7 @@ client_singbox_full_json() {
         . as $ob | $ARGS.positional as $tags |
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
-         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true}],
+         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], auto_route: true, strict_route: true}],
          outbounds: ($ob + [
            {type: "urltest", tag: "auto", outbounds: $tags, url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50},
            {type: "selector", tag: "proxy", outbounds: (["auto"] + $tags), default: "auto"},

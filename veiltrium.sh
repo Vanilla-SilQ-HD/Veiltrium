@@ -2183,7 +2183,7 @@ client_singbox_full_json() {
         . as $ob | $ARGS.positional as $tags |
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
-         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true, strict_route: true}],
+         inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], auto_route: true, strict_route: true}],
          outbounds: ($ob + [
            {type: "urltest", tag: "auto", outbounds: $tags, url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50},
            {type: "selector", tag: "proxy", outbounds: (["auto"] + $tags), default: "auto"},
@@ -5162,8 +5162,8 @@ awg_healthy() {
         && jq -e --argjson port "${AWG_LISTEN}" --slurpfile srv "${AWG_SERVER}" '
             .port == $port and (.time >= now - 20 and .time <= now + 5)
             and (.clients | keys) == ($srv[0].peers | keys)' "${AWG_STATS}" >/dev/null 2>&1 \
-        && ip link show up dev vtawg0 2>/dev/null | grep -q 'vtawg0:' \
-        && ss -Hulpn "sport = :${AWG_LISTEN}" 2>/dev/null | grep -q '"veiltrium-node"'
+        && ip link show up dev vtawg0 2>/dev/null | grep -F 'vtawg0:' >/dev/null \
+        && ss -Hulpn "sport = :${AWG_LISTEN}" 2>/dev/null | grep -F '"veiltrium-node"' >/dev/null
 }
 
 awg_service_text() {
