@@ -82,7 +82,10 @@ EOF
 
 # sing-box urltest group: $1 = tag, the other arguments are the outbound tags it chooses from.
 urltest_text() {
-    local tag="$1" list="" t
+    local tag="$1" list="" t interval=3m
+    # Shorten failover for active multi-server profiles. Single-server
+    # profiles keep the normal check frequency to limit background traffic.
+    if (( ${#STANDBY[@]} )); then interval=1m; fi
     shift
     for t in "$@"; do list+="${list:+, }\"${t}\""; done
     cat <<EOF
@@ -91,7 +94,7 @@ urltest_text() {
   "tag": "${tag}",
   "outbounds": [${list}],
   "url": "https://www.gstatic.com/generate_204",
-  "interval": "3m",
+  "interval": "${interval}",
   "tolerance": 50
 }
 EOF

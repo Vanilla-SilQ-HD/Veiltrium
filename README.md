@@ -269,7 +269,7 @@ scp /root/node.vt root@NEW_IP:/root/
 bash veiltrium.sh --import /root/node.vt        # new server; a normal install that starts from the export
 ```
 
-For automatic failover in sing-box, deploy the second VPS from an export. Set `STANDBY_HOSTS=<second VPS IPv4>` on the primary server, run the installer again and import the new JSON. The `auto` group selects Hysteria 2 or VLESS Reality across available servers. AmneziaWG and TrustTunnel CLI profiles contain one server per file. Save a separate profile from the second VPS to switch manually.
+For automatic failover in sing-box, deploy the second VPS from an export. Set `STANDBY_HOSTS=<second VPS IPv4>` on the primary server, run the installer again and import the new JSON. The `auto` group selects Hysteria 2 or VLESS Reality across available servers. While active, sing-box checks the routes every minute with a standby and every three minutes on a single server. New connections can use the next working route. Open connections may need to reconnect. AmneziaWG and TrustTunnel CLI profiles contain one server per file. Save a separate profile from the second VPS to switch manually.
 
 <details>
 <summary>Export, import and standby details</summary>

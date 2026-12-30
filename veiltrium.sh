@@ -2086,7 +2086,10 @@ EOF
 
 # sing-box urltest group: $1 = tag, the other arguments are the outbound tags it chooses from.
 urltest_text() {
-    local tag="$1" list="" t
+    local tag="$1" list="" t interval=3m
+    # Shorten failover for active multi-server profiles. Single-server
+    # profiles keep the normal check frequency to limit background traffic.
+    if (( ${#STANDBY[@]} )); then interval=1m; fi
     shift
     for t in "$@"; do list+="${list:+, }\"${t}\""; done
     cat <<EOF
@@ -2095,7 +2098,7 @@ urltest_text() {
   "tag": "${tag}",
   "outbounds": [${list}],
   "url": "https://www.gstatic.com/generate_204",
-  "interval": "3m",
+  "interval": "${interval}",
   "tolerance": 50
 }
 EOF
@@ -2179,17 +2182,16 @@ client_singbox_full_json() {
             objs+=("$(vless_outbound_text "${STANDBY[i]}" "reality-standby$(( i + 1 ))" "${CC_UUID}")"); tags+=("reality-standby$(( i + 1 ))")
         done
     fi
-    json_objects_text "${objs[@]}" | jq '
-        . as $ob | $ARGS.positional as $tags |
+    json_objects_text "${objs[@]}" | jq --argjson group "$(urltest_text auto "${tags[@]}")" '
         {log: {level: "warn"},
          dns: {servers: [{type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy"}], final: "remote"},
          inbounds: [{type: "tun", tag: "tun-in", address: ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], auto_route: true, strict_route: true}],
-         outbounds: ($ob + [
-           {type: "urltest", tag: "auto", outbounds: $tags, url: "https://www.gstatic.com/generate_204", interval: "3m", tolerance: 50},
-           {type: "selector", tag: "proxy", outbounds: (["auto"] + $tags), default: "auto"},
+         outbounds: (. + [
+           $group,
+           {type: "selector", tag: "proxy", outbounds: (["auto"] + $group.outbounds), default: "auto"},
            {type: "direct", tag: "direct"}]),
          route: {rules: [{action: "sniff"}, {protocol: "dns", action: "hijack-dns"}, {ip_is_private: true, outbound: "direct"}],
-                 final: "proxy", auto_detect_interface: true}}' --args "${tags[@]}"
+                 final: "proxy", auto_detect_interface: true}}'
 }
 
 # Writes $2 (plus $3, a suffix such as a newline) to file $1 (0600) only if it differs.
@@ -2273,7 +2275,7 @@ client_details() {
     awg_entries="$(awg_entry_text "${HOST}" Veiltrium "${jauth}")"
     if (( ${#STANDBY[@]} )); then
         hy2_obj+=$'\n\n'"   Standby servers (same ports and secrets): one outbound each and a urltest group that"$'\n'
-        hy2_obj+="   picks the fastest working one (tested every 3 min). Add all of them:"$'\n'
+        hy2_obj+="   picks the fastest working one (tested every minute). Add all of them:"$'\n'
         hy2_obj+="$(standby_outbounds_text hy2 hy2 "${jauth}")"
         hy2_sb_links=$'\n'"   Standby servers (same ports and secrets):"
         for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
@@ -2294,7 +2296,7 @@ client_details() {
             for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
                 vless_sb_links+=$'\n'"$(vless_link "${uuid}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))")"
             done
-            vless_obj+=$'\n\n'"   Standby servers: one outbound each and a urltest group (tested every 3 min). Add all of them:"$'\n'
+            vless_obj+=$'\n\n'"   Standby servers: one outbound each and a urltest group (tested every minute). Add all of them:"$'\n'
             vless_obj+="$(standby_outbounds_text reality reality "${uuid}")"
         fi
         reality_text="$(cat <<EOF
