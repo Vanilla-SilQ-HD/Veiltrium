@@ -13,7 +13,7 @@ All notable changes to Veiltrium are recorded here. The format follows
 
 ## [2026-12-30] - 2026-12-30
 
-Panel and node 0.2.0
+Panel and node 0.2.1
 
 ### Added
 - AmneziaWG 3.1 uses the official Go implementation v3.1.20261221. A fresh supported node selects an available UDP port, private networks, uplinks and MTU. Existing nodes opt in with `AWG_ENABLE=1`. Each device has its own key pair, address and traffic counters.
@@ -304,6 +304,9 @@ blocking and transactional changes with automatic rollback.
 
 The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
 
+### [0.2.1] - 2026-12-30
+- AmneziaWG downloads use `awg-*.conf`. This avoids automatic VM networking on Linux systems where systemd-networkd assigns another IPv4 address to `vt-*` interfaces. The server binary is unchanged.
+
 ### [0.2.0] - 2026-12-30
 - The panel displays AmneziaWG readiness, port, MTU and traffic. The setup guide supports full and split profiles and includes desktop TrustTunnel CLI exports.
 - The new `veiltrium-node` binary runs AmneziaWG 3.1, manages device profiles and validates RIPEstat routing data independently of the optional web panel. The distribution includes third-party notices and SHA-256 digests for Linux amd64 and arm64.
@@ -371,6 +374,8 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 [2026-10-13.3]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13.1...v2026.10.13.3
 [2026-10-13.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13...v2026.10.13.1
 [2026-10-13]: https://github.com/Vanilla-SilQ-HD/Veiltrium/tree/v2026.10.13
+[0.2.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.0...panel-v0.2.1
+[0.2.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.10...panel-v0.2.0
 [0.1.10]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.9...panel-v0.1.10
 [0.1.9]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.8...panel-v0.1.9
 [0.1.8]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.7...panel-v0.1.8

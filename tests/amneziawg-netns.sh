@@ -96,19 +96,24 @@ EOS
     sed -E '/^AllowedIPs = /s/, [^,]+$//' "$d/direct.conf" > "$d/partial.conf"
     if linux_client up "$d/partial.conf" >"$d/check.log" 2>&1; then echo 'partial profile accepted'; exit 1; fi
     if linux_client up "$d/extra.conf" >"$d/check.log" 2>&1; then echo 'unexpected directive accepted'; exit 1; fi
-    if device ip link show vt-awg-ru >/dev/null 2>&1 || [[ -e "$d/dns" ]]; then exit 1; fi
+    if device ip link show awg-vt-ru >/dev/null 2>&1 || [[ -e "$d/dns" ]]; then exit 1; fi
     conflict="$(sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | cut -d, -f5 | tr -d ' ')"
     device ip route add "$conflict" dev wan
     if linux_client up "$d/direct.conf" >"$d/up.log" 2>&1; then echo 'conflicting route overwritten'; exit 1; fi
-    if device ip link show vt-awg-ru >/dev/null 2>&1 || [[ -e "$d/dns" ]]; then exit 1; fi
+    if device ip link show awg-vt-ru >/dev/null 2>&1 || [[ -e "$d/dns" ]]; then exit 1; fi
     device ip route del "$conflict" dev wan
     linux_client up "$d/direct.conf"
     grep -Fx 'nameserver 1.1.1.1' "$d/dns" >/dev/null
     if linux_client up "$d/direct.conf" >"$d/duplicate.log" 2>&1; then echo 'duplicate interface accepted'; exit 1; fi
-    [[ "$(device /run/awg show vt-awg-ru allowed-ips | awk '{print NF-1}')" == "$(sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | tr ',' '\n' | wc -l)" ]]
+    [[ "$(device /run/awg show awg-vt-ru allowed-ips | awk '{print NF-1}')" == "$(sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | tr ',' '\n' | wc -l)" ]]
     device ip route get 192.0.2.1 | grep -F 'dev wan' >/dev/null
-    device ip route get 1.1.1.1 | grep -F 'dev vt-awg-ru' >/dev/null
-    device ip -6 route get 2606:4700:2::1 | grep -F 'dev vt-awg-ru' >/dev/null
+    # A second address on the interface must not change the peer identity.
+    device ip addr add 192.168.250.1/28 dev awg-vt-ru
+    addr6="$(sed -n 's/^Address = .*, //p' "$d/direct.conf")"
+    device ip -j route get 1.1.1.1 | jq -e --arg src "${addr%/*}" \
+        '.[0] | .dev=="awg-vt-ru" and .prefsrc==$src' >/dev/null
+    device ip -j -6 route get 2606:4700:2::1 | jq -e --arg src "${addr6%/*}" \
+        '.[0] | .dev=="awg-vt-ru" and .prefsrc==$src' >/dev/null
     direct_ip="$(jq -r '.direct[0] | split("/")[0]' "$routes")"
     device ip route get "$direct_ip" | grep -F 'dev wan' >/dev/null
     direct_v6="$(jq -r '.direct[-1] | split("/")[0]' "$routes")"

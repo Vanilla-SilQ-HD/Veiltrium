@@ -124,7 +124,7 @@ for (const [lang, t] of Object.entries({ en, ru })) {
       const dl = page.waitForEvent('download');
       await wizard(page).getByRole('button', { name: t['setup.conf'], exact: true }).click();
       const f = await dl;
-      expect(f.suggestedFilename()).toBe('vt-alice-ru.conf');
+      expect(f.suggestedFilename()).toBe('awg-alice-ru.conf');
       const chunks = [];
       for await (const chunk of await f.createReadStream()) chunks.push(chunk);
       expect(Buffer.concat(chunks).toString()).toBe(account.amneziawg.config_ru);

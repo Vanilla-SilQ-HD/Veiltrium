@@ -241,13 +241,13 @@ veiltrium status
 На больших файлах `.awg.ru.conf` утилита `awg-quick` долго добавляет маршруты по одному. [tools/awg-linux.py](tools/awg-linux.py) загружает те же маршруты пакетом. Скачайте профиль из панели и храните его в закрытой папке. Выполните команды **на клиентском устройстве с Linux** из копии репозитория. Подставьте имя своего файла.
 
 ```bash
-chmod 600 vt-alice-ru.conf
-sudo python3 -I tools/awg-linux.py up vt-alice-ru.conf
+chmod 600 awg-alice-ru.conf
+sudo python3 -I tools/awg-linux.py up awg-alice-ru.conf
 # Отключение
 sudo python3 -I tools/awg-linux.py down
 ```
 
-Нужны Python 3, `iproute2`, `resolvconf`, [`awg` и `awg-quick`](https://github.com/amnezia-vpn/amneziawg-tools), модуль ядра AmneziaWG 3.1 или `amneziawg-go`. Утилита управляет одним интерфейсом `vt-awg-ru`, отклоняет полные профили и отменяет изменения при конфликте маршрутов. Существующие более специфичные маршруты сохраняют приоритет. Блокировки трафика при обрыве VPN нет. Используйте свежий профиль из доверенного источника.
+Нужны Python 3, `iproute2`, `resolvconf`, [`awg` и `awg-quick`](https://github.com/amnezia-vpn/amneziawg-tools), модуль ядра AmneziaWG 3.1 или `amneziawg-go`. Утилита управляет одним интерфейсом `awg-vt-ru`, отклоняет полные профили и отменяет изменения при конфликте маршрутов. Существующие более специфичные маршруты сохраняют приоритет. Блокировки трафика при обрыве VPN нет. Используйте свежий профиль из доверенного источника. Перед запуском `awg-quick` переименуйте старые файлы `vt-*.conf` в `awg-*.conf`. Длина имени до `.conf` не должна превышать 15 символов. На Ubuntu 26.04 systemd-networkd может назначить интерфейсу `vt-*` лишний адрес.
 
 <details>
 <summary>Совместимость с AWG Manager и sing-box</summary>

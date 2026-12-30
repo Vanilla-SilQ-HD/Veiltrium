@@ -241,13 +241,13 @@ Choose the device, application and routing in the panel. Import the new file on 
 For large `.awg.ru.conf` files, `awg-quick` can take a long time to add routes one by one. [tools/awg-linux.py](tools/awg-linux.py) loads the same routes in a batch. Download the file from the panel, keep it private, and run these commands **on the Linux client** from a copy of this repository. Replace the filename with your own.
 
 ```bash
-chmod 600 vt-alice-ru.conf
-sudo python3 -I tools/awg-linux.py up vt-alice-ru.conf
+chmod 600 awg-alice-ru.conf
+sudo python3 -I tools/awg-linux.py up awg-alice-ru.conf
 # Disconnect
 sudo python3 -I tools/awg-linux.py down
 ```
 
-Requires Python 3, `iproute2`, `resolvconf`, [`awg` and `awg-quick`](https://github.com/amnezia-vpn/amneziawg-tools) and an AmneziaWG 3.1 kernel module or `amneziawg-go`. The tool manages one `vt-awg-ru` interface. It rejects full profiles, removes its changes on a route conflict, and leaves more specific existing routes in effect. It does not provide a kill switch. Start with a trusted, freshly exported profile.
+Requires Python 3, `iproute2`, `resolvconf`, [`awg` and `awg-quick`](https://github.com/amnezia-vpn/amneziawg-tools) and an AmneziaWG 3.1 kernel module or `amneziawg-go`. The tool manages one `awg-vt-ru` interface. It rejects full profiles, removes its changes on a route conflict, and leaves more specific existing routes in effect. It does not provide a kill switch. Start with a trusted, freshly exported profile. For `awg-quick`, rename older `vt-*.conf` files to `awg-*.conf` with a basename of at most 15 characters. On Ubuntu 26.04, systemd-networkd can assign an extra address to a `vt-*` interface.
 
 <details>
 <summary>AWG Manager and sing-box compatibility</summary>

@@ -65,7 +65,8 @@ test('AWG Manager is a router group, AmneziaWG is an independent VPN with two ro
   assert.equal(JSON.parse(setupPayload('singbox', c, false)).split, false);
   assert.ok(!canSplit('vless', c));
   assert.ok(!canSplit('amneziawg', { ...c, amneziawg: { config: 'full' } }));
-  assert.match(profileName('amneziawg', c, true), /^[a-z0-9_-]{1,15}\.conf$/);
+  assert.equal(profileName('amneziawg', c, true), 'awg-long-acc-ru.conf');
+  assert.equal(profileName('amneziawg', c, false), 'awg-long-accoun.conf');
   assert.equal(setupPayload('amneziawg', { ...c, state: 'disabled' }), '');
 });
 

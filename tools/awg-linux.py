@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-IFACE = "vt-awg-ru"
+# systemd-networkd automatically assigns a second IPv4 address to vt-* TUNs.
+IFACE = "awg-vt-ru"
 OWNER = "veiltrium-split-client"
 DNS = "1.1.1.1, 1.0.0.1"
 FIELDS = {
@@ -60,7 +61,8 @@ def prepare(text):
             raise ValueError
     # Do not publish a route until awg has accepted all keys and allowed IPs.
     quick = f"[Interface]\nTable = off\nAddress = {v4}, {v6}\nMTU = {mtu}\nDNS = {DNS}\n"
-    batch = "".join(f"route add {p} dev {IFACE}\n" for p in routes)
+    source = {4: v4.ip, 6: v6.ip}
+    batch = "".join(f"route add {p} dev {IFACE} src {source[p.version]}\n" for p in routes)
     return quick, "\n".join(native) + "\n", batch
 
 

@@ -39,8 +39,9 @@ export function setupPayload(kind, client, direct = canSplit(kind, client)) {
 
 export function profileName(kind, c, direct = false) {
   const suffix = direct ? '-ru' : '';
-  // awg-quick derives an interface name from the basename (Linux IFNAMSIZ).
-  if (kind === 'amneziawg') return `vt-${c.name.slice(0, 12 - suffix.length)}${suffix}.conf`;
+  // awg-quick uses the basename as a Linux interface name (15 bytes).
+  // systemd-networkd configures TUN devices named vt-* as VM networks.
+  if (kind === 'amneziawg') return `awg-${c.name.slice(0, 11 - suffix.length)}${suffix}.conf`;
   const ext = kind === 'ttcli' ? 'toml' : 'json';
   return `${c.node_name}-${c.name}-${kind}${suffix}.${ext}`;
 }

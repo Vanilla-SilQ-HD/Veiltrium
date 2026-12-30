@@ -13,7 +13,7 @@
 
 ## [2026-12-30] - 2026-12-30
 
-Панель и серверный компонент 0.2.0
+Панель и серверный компонент 0.2.1
 
 ### Добавлено
 - AmneziaWG 3.1 на официальной реализации Go v3.1.20261221. На новом совместимом узле автоматически подбираются UDP-порт, подсети, внешние интерфейсы и MTU. На действующем узле протокол включается через `AWG_ENABLE=1`. У каждого устройства свои ключи, адрес и счётчики трафика.
@@ -320,6 +320,9 @@ TrustTunnel на Ubuntu с упором на безопасность: офиц�
 
 Панель и серверный компонент выпускаются под общим тегом `panel-vX.Y.Z` для Linux amd64 и arm64 с SHA256SUMS.
 
+### [0.2.1] - 2026-12-30
+- Панель сохраняет профили AmneziaWG с именем `awg-*.conf`. Это исключает конфликт с настройками виртуальных машин на Linux, где systemd-networkd присваивает интерфейсам `vt-*` дополнительный адрес IPv4. Серверный компонент не изменился.
+
 ### [0.2.0] - 2026-12-30
 - В панели видны готовность AmneziaWG, порт, MTU и трафик. В мастере доступны выбор маршрута и профили TrustTunnel CLI для настольных систем.
 - Новый компонент `veiltrium-node` запускает AmneziaWG 3.1, управляет профилями и проверяет данные RIPEstat независимо от веб-панели. В поставку входят лицензии зависимостей и контрольные суммы SHA-256 для Linux amd64 и arm64.
@@ -390,6 +393,8 @@ TrustTunnel на Ubuntu с упором на безопасность: офиц�
 [2026-10-13.3]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13.1...v2026.10.13.3
 [2026-10-13.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13...v2026.10.13.1
 [2026-10-13]: https://github.com/Vanilla-SilQ-HD/Veiltrium/tree/v2026.10.13
+[0.2.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.0...panel-v0.2.1
+[0.2.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.10...panel-v0.2.0
 [0.1.10]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.9...panel-v0.1.10
 [0.1.9]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.8...panel-v0.1.9
 [0.1.8]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.7...panel-v0.1.8
