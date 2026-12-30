@@ -74,6 +74,53 @@ start_server() {
     jq -e '(.clients|keys)==["alice","main"] and (.clients.alice|keys)==["down","handshake","up"]' "/run/vt-stats/traffic.json" >/dev/null
 }
 start_server
+if [[ -s "$d/direct.conf" ]]; then
+    # Isolate all changes to nameservers as well as network interfaces.
+    install -m 755 "$(dirname "$awg")/awg-quick" /run/awg-quick
+    install -m 755 "$awg" /run/awg
+    install -m 755 "$client" /run/amneziawg-go
+    cat >/run/resolvconf <<'EOS'
+#!/bin/bash
+case $1 in
+    -a) cat > /run/vt-test/dns ;;
+    -d) rm -f /run/vt-test/dns ;;
+    *) exit 1 ;;
+esac
+EOS
+    chmod 755 /run/resolvconf
+    linux_client() { device env PATH="/run:$PATH" python3 -I tools/awg-linux.py "$@"; }
+    # An existing route must survive a failed start. Our interface, partially
+    # installed routes and DNS settings must all be removed.
+    if linux_client up "$d/phone.conf" >"$d/check.log" 2>&1; then echo 'full profile accepted'; exit 1; fi
+    sed '/^\[Interface\]/a PostUp = true' "$d/direct.conf" > "$d/extra.conf"
+    sed -E '/^AllowedIPs = /s/, [^,]+$//' "$d/direct.conf" > "$d/partial.conf"
+    if linux_client up "$d/partial.conf" >"$d/check.log" 2>&1; then echo 'partial profile accepted'; exit 1; fi
+    if linux_client up "$d/extra.conf" >"$d/check.log" 2>&1; then echo 'unexpected directive accepted'; exit 1; fi
+    if device ip link show vt-awg-ru >/dev/null 2>&1 || [[ -e "$d/dns" ]]; then exit 1; fi
+    conflict="$(sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | cut -d, -f5 | tr -d ' ')"
+    device ip route add "$conflict" dev wan
+    if linux_client up "$d/direct.conf" >"$d/up.log" 2>&1; then echo 'conflicting route overwritten'; exit 1; fi
+    if device ip link show vt-awg-ru >/dev/null 2>&1 || [[ -e "$d/dns" ]]; then exit 1; fi
+    device ip route del "$conflict" dev wan
+    linux_client up "$d/direct.conf"
+    grep -Fx 'nameserver 1.1.1.1' "$d/dns" >/dev/null
+    if linux_client up "$d/direct.conf" >"$d/duplicate.log" 2>&1; then echo 'duplicate interface accepted'; exit 1; fi
+    [[ "$(device /run/awg show vt-awg-ru allowed-ips | awk '{print NF-1}')" == "$(sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | tr ',' '\n' | wc -l)" ]]
+    device ip route get 192.0.2.1 | grep -F 'dev wan' >/dev/null
+    device ip route get 1.1.1.1 | grep -F 'dev vt-awg-ru' >/dev/null
+    device ip -6 route get 2606:4700:2::1 | grep -F 'dev vt-awg-ru' >/dev/null
+    direct_ip="$(jq -r '.direct[0] | split("/")[0]' "$routes")"
+    device ip route get "$direct_ip" | grep -F 'dev wan' >/dev/null
+    direct_v6="$(jq -r '.direct[-1] | split("/")[0]' "$routes")"
+    device ip -6 route add default dev wan
+    device ip -6 route get "$direct_v6" | grep -F 'dev wan' >/dev/null
+    device ip -6 route del default dev wan
+    device ping -q -c 1 -W 4 "$gateway" >/dev/null
+    linux_client down
+    [[ ! -e "$d/dns" ]]
+    device ip route get 1.1.1.1 | grep -F 'dev wan' >/dev/null
+    echo 'Linux AmneziaWG split routing, conflict rollback and shutdown passed'
+fi
 ip netns exec device "$client" -f vtphone >"$d/client.log" 2>&1 &
 for _ in {1..100}; do
     if [[ -S /run/amneziawg/vtphone.sock ]]; then break; fi
@@ -92,21 +139,9 @@ device ip -6 addr add "$(sed -n 's/^Address = .*, //p' "$d/phone.conf")" dev vtp
 device ip link set vtphone mtu "$mtu" up
 device ip route add "$gateway/32" dev vtphone
 device ping -q -c 2 -W 4 "$gateway" >/dev/null
-device ping -q -M do -s "$((mtu-28))" -c 1 -W 3 "$gateway" >/dev/null
+device ping -q -M "do" -s "$((mtu-28))" -c 1 -W 3 "$gateway" >/dev/null
 if [[ -s "$d/direct.conf" ]]; then
     apply "$d/direct.conf"
-    # Mirror split routes without thousands of ip(8) subprocesses. A bad
-    # endpoint exception would capture the server itself as a /32 or /31.
-    sed -n 's/^AllowedIPs = //p' "$d/direct.conf" | tr ',' '\n' |
-        awk '/^[ ]*[0-9]+\./ {print "route add " $1 " dev vtphone table 45123"}' > "$d/ipv4.batch"
-    device ip -batch "$d/ipv4.batch"
-    device ip rule add pref 2000 table 45123
-    device ip route get 192.0.2.1 | grep -F 'dev wan' >/dev/null
-    device ip route get 1.1.1.1 | grep -F 'dev vtphone' >/dev/null
-    direct_ip="$(jq -r '.direct[0] | split("/")[0]' "$routes")"
-    device ip route get "$direct_ip" | grep -F 'dev wan' >/dev/null
-    device ip rule del pref 2000
-    device ip route flush table 45123
     device ping -q -c 1 -W 4 "$gateway" >/dev/null
 fi
 sleep 2

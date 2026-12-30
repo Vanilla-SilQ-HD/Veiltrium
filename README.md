@@ -236,6 +236,19 @@ Choose the device, application and routing in the panel. Import the new file on 
 - For Reality keep `fp=chrome`, do not enable TCP Fast Open, do not use `fp=random`.
 - Copy links without passing them through chat apps or Markdown renderers, which break `&` and `_`.
 
+#### AmneziaWG split profile on a Linux client
+
+For large `.awg.ru.conf` files, `awg-quick` can take a long time to add routes one by one. [tools/awg-linux.py](tools/awg-linux.py) loads the same routes in a batch. Download the file from the panel, keep it private, and run these commands **on the Linux client** from a copy of this repository. Replace the filename with your own.
+
+```bash
+chmod 600 vt-alice-ru.conf
+sudo python3 -I tools/awg-linux.py up vt-alice-ru.conf
+# Disconnect
+sudo python3 -I tools/awg-linux.py down
+```
+
+Requires Python 3, `iproute2`, `resolvconf`, [`awg` and `awg-quick`](https://github.com/amnezia-vpn/amneziawg-tools) and an AmneziaWG 3.1 kernel module or `amneziawg-go`. The tool manages one `vt-awg-ru` interface. It rejects full profiles, removes its changes on a route conflict, and leaves more specific existing routes in effect. It does not provide a kill switch. Start with a trusted, freshly exported profile.
+
 <details>
 <summary>AWG Manager and sing-box compatibility</summary>
 

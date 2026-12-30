@@ -15,7 +15,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(plan(["README.ru.md", "panel/web/src/lib/Overview.svelte", "tests/browser/setup.spec.mjs"])['profile'], "fast")
 
     def test_backend_and_client_checks_need_integration(self):
-        for path in ("panel/server.go", "panel/helper.go", "tests/panel-ci.sh", "tests/features-ci.sh",
+        for path in ("tools/awg-linux.py", "panel/server.go", "panel/helper.go", "tests/panel-ci.sh", "tests/features-ci.sh",
                      "tests/amneziawg-ci.sh", "tests/amneziawg-netns.sh", "tests/singbox-netns.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan([path])['profile'], "integration")

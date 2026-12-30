@@ -236,6 +236,19 @@ veiltrium status
 - Для Reality оставляйте `fp=chrome`, не включайте TCP Fast Open и не используйте `fp=random`.
 - Копируйте ссылки напрямую, не пересылая их через мессенджеры и не открывая в рендерерах Markdown: они портят `&` и `_`.
 
+#### Раздельный профиль AmneziaWG на Linux
+
+На больших файлах `.awg.ru.conf` утилита `awg-quick` долго добавляет маршруты по одному. [tools/awg-linux.py](tools/awg-linux.py) загружает те же маршруты пакетом. Скачайте профиль из панели и храните его в закрытой папке. Выполните команды **на клиентском устройстве с Linux** из копии репозитория. Подставьте имя своего файла.
+
+```bash
+chmod 600 vt-alice-ru.conf
+sudo python3 -I tools/awg-linux.py up vt-alice-ru.conf
+# Отключение
+sudo python3 -I tools/awg-linux.py down
+```
+
+Нужны Python 3, `iproute2`, `resolvconf`, [`awg` и `awg-quick`](https://github.com/amnezia-vpn/amneziawg-tools), модуль ядра AmneziaWG 3.1 или `amneziawg-go`. Утилита управляет одним интерфейсом `vt-awg-ru`, отклоняет полные профили и отменяет изменения при конфликте маршрутов. Существующие более специфичные маршруты сохраняют приоритет. Блокировки трафика при обрыве VPN нет. Используйте свежий профиль из доверенного источника.
+
 <details>
 <summary>Совместимость с AWG Manager и sing-box</summary>
 
