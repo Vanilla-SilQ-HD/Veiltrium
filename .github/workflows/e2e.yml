@@ -449,8 +449,11 @@ jobs:
           run_case "reality wrong public_key"          ".tls.reality.public_key=\"AAAA${RPK:4}\"" fail "$V" || rc=1
           exit $rc
 
-      - name: Dual-stack split routing and full tunnel with sing-box
-        run: sudo unshare --mount --net --pid --fork --mount-proc bash tests/singbox-netns.sh /tmp/sb/sing-box
+      - name: Dual-stack split routing and full tunnel with sing-box and TrustTunnel
+        run: |
+          ttc="$(find /tmp/ttc -type f -name trusttunnel_client -print -quit)"
+          test -x "$ttc"
+          sudo unshare --mount --net --pid --fork --mount-proc bash tests/singbox-netns.sh /tmp/sb/sing-box "$ttc"
 
       - name: fail2ban bans real failed password logins (from outside)
         if: ${{ inputs.profile == 'full' }}

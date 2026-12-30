@@ -71,6 +71,11 @@ for pair in awg.conf:amneziawg.config awg.ru.conf:amneziawg.config_ru tt.toml:tr
 done
 jq -e --slurpfile sb "$base.singbox.json" --slurpfile full "$base.singbox.full.json" \
     '.singbox_profile==$sb[0] and .singbox_full==$full[0]' "$JSON_OUT" >/dev/null
+for f in "$base.tt.toml" "$base.tt.ru.toml"; do
+    grep -Fx 'included_routes = ["0.0.0.0/0", "2000::/3"]' "$f" >/dev/null
+done
+sed -n 's/^exclusions = //p' "$base.tt.ru.toml" | jq -e --slurpfile r "$RU_ROUTES" '. == $r[0].direct' >/dev/null
+if grep -q '^exclusions = ' "$base.tt.toml"; then exit 1; fi
 if [[ -n "${VT_TEST_SINGBOX:-}" ]]; then
     "$VT_TEST_SINGBOX" check -c "$base.singbox.json"
     "$VT_TEST_SINGBOX" check -c "$base.singbox.full.json"

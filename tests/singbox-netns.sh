@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Exercise the generated TUN profile with a simulated ISP and a deliberately
-# unreachable VPN. Nothing on the real host, including DNS, should be accessed.
+# A simulated ISP. The sing-box VPN is deliberately unreachable. An optional
+# TrustTunnel pair returns distinct responses on the same IPs over a second link.
 set -euo pipefail
 umask 077
 [[ $$ == 1 && -z "$(ip -o link show | grep -v ' lo:')" ]] || {
@@ -8,6 +8,8 @@ umask 077
     exit 2
 }
 box="$(realpath "$1")"
+tt_client="${2:-}"
+tt_endpoint="${3:-/usr/local/bin/trusttunnel_endpoint}"
 cd "$(dirname "$0")/.."
 source ./veiltrium.sh
 mount -t tmpfs -o mode=755 none /run
@@ -26,7 +28,8 @@ isp ip addr add 2001:db8:aa::2/64 dev wan nodad
 isp ip link set wan up
 ip route add default via 192.0.2.2
 ip -6 route add default via 2001:db8:aa::2
-for addr in 2.56.24.1/32 9.9.9.9/32 2001:640::1/128 2606:4700:4700::1111/128; do
+targets=(2.56.24.1/32 9.9.9.9/32 2001:640::1/128 2606:4700:4700::1111/128)
+for addr in "${targets[@]}"; do
     isp ip addr add "$addr" dev lo
 done
 mkdir /run/html
@@ -60,7 +63,7 @@ done
 check_routes() {
     probe "$1" 2.56.24.1
     probe "$1" '[2001:640::1]'
-    probe "$1" example.ru --resolve example.ru:8888:9.9.9.9
+    probe "${3:-$1}" example.ru --resolve example.ru:8888:9.9.9.9
     probe "$2" 9.9.9.9
     probe "$2" '[2606:4700:4700::1111]'
     probe "$2" example.guru --resolve example.guru:8888:9.9.9.9
@@ -80,4 +83,75 @@ for name in split full; do
     else check_routes blocked blocked; fi
     kill "$pid"; wait "$pid" || true
     echo "sing-box $name: IPv4, IPv6 and domain routing passed"
+done
+
+[[ -n "$tt_client" ]] || exit 0
+
+# TrustTunnel can write resolver settings. Keep its view of /etc private,
+# including symlink targets on hosts using systemd-resolved.
+mkdir /run/etc-upper /run/etc-work
+mount -t overlay overlay -o lowerdir=/etc,upperdir=/run/etc-upper,workdir=/run/etc-work /etc
+mv /etc/resolv.conf /etc/previous-resolv.conf
+printf 'nameserver 192.0.2.2\n' >/etc/resolv.conf
+ip netns add vpn
+vpn() { ip netns exec vpn "$@"; }
+isp ip link add direct type veth peer name server netns vpn
+isp ip addr add 198.51.100.1/24 dev direct
+isp ip link set direct up
+isp sysctl -qw net.ipv4.ip_forward=1
+vpn ip link set lo up
+vpn ip addr add 198.51.100.7/24 dev server
+vpn ip link set server up
+vpn ip route add default via 198.51.100.1
+for addr in "${targets[@]}"; do vpn ip addr add "$addr" dev lo; done
+mkdir /run/tunneled
+echo vpn > /run/tunneled/probe
+ip netns exec vpn python3 -m http.server 8888 -b :: --directory /run/tunneled >/run/http.log 2>&1 &
+
+TT_DIR=/run/tt
+mkdir "$TT_DIR"
+T_SNI=tt.example.org; TT_IPV6=true; T_USER=main; T_PASS="$(openssl rand -hex 24)"; TT_PORT=8443; HOST=198.51.100.7
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$TT_DIR/key.pem" -out "$TT_DIR/cert.pem" -subj "/CN=$T_SNI" -addext "subjectAltName=DNS:$T_SNI" -days 1 2>/dev/null
+tt_credentials_toml "$TT_DIR/credentials.toml"
+cat > "$TT_DIR/vpn.toml" <<'EOF'
+listen_address = "0.0.0.0:8443"
+ipv6_available = true
+allow_private_network_connections = false
+credentials_file = "/run/tt/credentials.toml"
+[listen_protocols.http2]
+[forward_protocol]
+direct = {}
+EOF
+cat > "$TT_DIR/hosts.toml" <<'EOF'
+[[main_hosts]]
+hostname = "tt.example.org"
+cert_chain_path = "/run/tt/cert.pem"
+private_key_path = "/run/tt/key.pem"
+EOF
+ip netns exec vpn "$tt_endpoint" "$TT_DIR/vpn.toml" "$TT_DIR/hosts.toml" > /run/endpoint.log 2>&1 &
+srvpid=$!
+tt_profile main 1 > /run/split.toml
+tt_profile main 0 > /run/full.toml
+for _ in {1..50}; do
+    if [[ -n "$(vpn ss -Htl 'sport = :8443')" ]]; then break; fi
+    sleep .1
+done
+kill -0 "$srvpid"
+check_routes direct direct
+for name in split full; do
+    "$tt_client" --config "/run/$name.toml" > /run/client.log 2>&1 &
+    pid=$!
+    for _ in {1..120}; do
+        if ip route get 9.9.9.9 | grep -F 'dev tun' >/dev/null &&
+            curl -q --noproxy '*' -sf --max-time 2 http://9.9.9.9:8888/probe | grep -Fx vpn >/dev/null; then break; fi
+        sleep .1
+    done
+    kill -0 "$pid"
+    ip route get 9.9.9.9 | grep -F 'dev tun' >/dev/null
+    ip -6 route get 2606:4700:4700::1111 | grep -F 'dev tun' >/dev/null
+    if [[ "$name" == split ]]; then check_routes direct vpn vpn
+    else check_routes vpn vpn; fi
+    kill "$pid"; wait "$pid" || true
+    echo "TrustTunnel $name: actual IPv4/IPv6 paths through TUN and ISP passed"
 done

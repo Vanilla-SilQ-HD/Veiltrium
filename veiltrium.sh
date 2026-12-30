@@ -5305,13 +5305,19 @@ tt_profile() {
     if [[ "${TT_IPV6:-${T_IPV6:-false}}" == true ]]; then ipv6=true; fi
     printf 'loglevel = "warn"\nvpn_mode = "general"\nkillswitch_enabled = false\n'
     if [[ "$2" == 1 ]]; then
-        printf 'exclusions_tcp_early_ack_enabled = true\nexclusions_preresolve_enabled = false\nexclusions = '
-        jq -c '(.domains | map("*." + .)) + .direct' "${RU_ROUTES}"
+        # TrustTunnel 1.3.0 can reuse a domain exclusion for unrelated sites
+        # on the same CDN address. Keep its exceptions strictly IP-based.
+        printf 'exclusions_preresolve_enabled = false\nexclusions = '
+        jq -c '.direct' "${RU_ROUTES}"
     fi
     printf '\n[endpoint]\nhostname = "%s"\naddresses = ["%s:%s"]\nhas_ipv6 = %s\n' "${T_SNI}" "${HOST}" "${TT_PORT}" "${ipv6}"
     printf 'username = "%s"\npassword = "%s"\n' "${user}" "${pass}"
     printf 'upstream_protocol = "http2"\nskip_verification = false\ndns_upstreams = ["tls://1.1.1.1"]\n'
     printf "certificate = '''\n%s\n'''\n\n[listener.tun]\n" "$(cat "${TT_DIR}/cert.pem")"
+    # The CLI treats omitted routes as unmanaged even after a successful login.
+    printf '%s\n' 'included_routes = ["0.0.0.0/0", "2000::/3"]' \
+        'excluded_routes = ["0.0.0.0/8", "10.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"]' \
+        'change_system_dns = true'
 }
 
 # Stream large profiles through files, never through an exec argument.
