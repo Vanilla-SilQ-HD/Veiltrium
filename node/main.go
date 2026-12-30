@@ -90,6 +90,15 @@ func run(args []string) error {
 		}
 		fmt.Println(v)
 		return nil
+	case "feed-check":
+		if len(args) == 3 {
+			_, err := feedCertificate(args[0], args[1], args[2])
+			return err
+		}
+	case "feed":
+		if len(args) == 2 {
+			return serveFeeds(args[0], args[1])
+		}
 	case "plan":
 		return plan(args, os.Stdin)
 	case "setup":

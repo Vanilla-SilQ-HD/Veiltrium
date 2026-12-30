@@ -22,6 +22,10 @@ Usage: veiltrium COMMAND [NAME|FILE]
   enable NAME      accept a disabled client again
   show NAME        connection details of a client (main: the first one)
   qr NAME          QR codes of a client's links
+  subscribe NAME singbox|happ|hiddify|hiddify-awg   issue or rotate a personal HTTPS subscription
+  subscription NAME     show the current secret link and QR
+  unsubscribe NAME      revoke profile downloads (disable the client to stop VPN access)
+  refresh-feeds         refresh published profiles, routes and renewed TLS credentials
   traffic          traffic per client
   export FILE      pack this node for a new server (encrypted with a passphrase)
   standby-status   compare stored standby snapshots with the current node
@@ -55,6 +59,7 @@ case "${cmd}" in
     enable)         set -- --enable-client "$@" ;;
     show)           set -- --show-client "$@" ;;
     qr)             set -- --qr "$@" ;;
+    subscribe|subscription|unsubscribe|refresh-feeds) set -- "--$cmd" "$@" ;;
     traffic)        set -- --traffic "$@" ;;
     export)         set -- --export "$@" ;;
     standby-status) set -- --standby-status "$@" ;;
@@ -97,12 +102,12 @@ qr_links() {
 
 # Terminal QR codes (the output carries secrets: terminal only, never a log).
 qr_show() {
-    local file="$1" link proto frag cap n=0
+    local file="$1" link proto frag cap n=0 hy2=0
     command -v qrencode >/dev/null 2>&1 || die "qrencode is missing: run the installer once (bash $0) first."
     while IFS= read -r link; do
         [[ -n "${link}" ]] || continue
         case "${link}" in
-            hysteria2://*) proto="Hysteria 2" ;;
+            hysteria2://*) hy2=1; continue ;;
             vless://*)     proto="VLESS Reality" ;;
             *)             proto="TrustTunnel" ;;
         esac
@@ -114,13 +119,23 @@ qr_show() {
             printf '(this link is too long for a QR code: copy it from --show-client)\n'
         fi
     done < <(qr_links "${file}")
-    (( n > 0 )) || die "no links found in ${file}."
+    if (( hy2 )); then
+        printf '\nHysteria 2: use a pinned sing-box profile. Generic QR readers may discard pinSHA256.\n'
+    fi
+    if (( SUB_ACTIVE )); then
+        printf 'Use veiltrium subscribe NAME singbox for a personal QR with automatic updates.\n'
+    fi
+    (( n || hy2 || AWG_ACTIVE )) || die "no links found in ${file}."
+    printf 'Hiddify: for direct RU traffic, choose Russia and enable its regional direct rule once. Sites see your IP.\n'
     if (( AWG_ACTIVE )) && [[ -s "${file%.txt}.awg.conf" ]]; then
-        printf '\nAmneziaWG 3.1 (full tunnel; direct RU routes require the separate file)\n'
+        printf '\nAmneziaWG 3.1 (full tunnel unless your app adds routing rules)\n'
+        printf 'Hiddify link: awg://'
+        base64 -w0 < "${file%.txt}.awg.conf"
+        printf '\n'
         qrencode -t ansiutf8 < "${file%.txt}.awg.conf" || warn "Import the .awg.conf file instead."
     fi
-    if [[ -s "${file%.txt}.sub" ]]; then
-        printf '\nSubscription (base64)\n'
+    if [[ -s "${file%.txt}.sub" ]] && base64 -d < "${file%.txt}.sub" | awk '!/^vless:\/\//{bad=1} END{exit bad || !NR}'; then
+        printf '\nVLESS links (base64)\n'
         if ! qrencode -t ansiutf8 < "${file%.txt}.sub"; then
             printf '(the subscription is too long for a QR code: copy it from %s)\n' "${file%.txt}.sub"
         fi

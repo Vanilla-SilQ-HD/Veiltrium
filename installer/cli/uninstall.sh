@@ -2,7 +2,8 @@
 # Removes what Veiltrium created for the VPN. Fixed lists only: nothing is found by a
 # pattern. SSH settings, fail2ban, automatic updates, journald and the kernel hardening
 # stay (uninstall_kept_paths); so does the audit log.
-UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
+UNINSTALL_UNITS=(veiltrium-feeds.service veiltrium-feeds-refresh.service veiltrium-feeds-refresh.timer
+    hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
     veiltrium-panel.service veiltrium-helper.socket veiltrium-helper@.service
     veiltrium-recover.service veiltrium-scanner-block.service veiltrium-scanner-block.timer
     veiltrium-russia-check.service veiltrium-russia-check.timer
@@ -10,7 +11,7 @@ UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service veiltr
 # created by systemd-run (a change in progress, a Reality trial): gone after a stop
 UNINSTALL_RUNTIME_UNITS=(veiltrium-watchdog.timer veiltrium-watchdog.service
     veiltrium-trial-end.timer veiltrium-trial-end.service)
-UNINSTALL_USERS=(hysteria xray trusttunnel veiltrium-awg veiltrium-panel)
+UNINSTALL_USERS=(veiltrium-feeds hysteria xray trusttunnel veiltrium-awg veiltrium-panel)
 
 # Every path that is removed, one per line (files, directories, binaries, unit files).
 uninstall_paths() {
@@ -21,6 +22,7 @@ uninstall_paths() {
         /var/lib/systemd/timers/stamp-veiltrium-scanner-block.timer \
         /var/lib/systemd/timers/stamp-veiltrium-russia-check.timer \
         /var/lib/systemd/timers/stamp-veiltrium-watch.timer /var/lib/systemd/timers/stamp-veiltrium-traffic.timer \
+        "${SUB_DIR}" /var/lib/systemd/timers/stamp-veiltrium-feeds-refresh.timer \
         "${CLI_BIN}" "${CLI_BIN}.new" "${TRAFFIC_LOCK}" \
         "${HY2_BIN}" "${XRAY_BIN}" "${TT_BIN}" "${PANEL_BIN}" "${SCANNER_BIN}" "${RECOVER_BIN}" \
         "${HY2_DIR}" "${XRAY_DIR}" "${TT_DIR}" "${SCANNER_DIR}" "${PANEL_ETC}" "${STATE_DIR}" "${PANEL_LIB}" \
@@ -174,7 +176,7 @@ uninstall_main() {
     step_mark stop
     for svc in "${UNINSTALL_RUNTIME_UNITS[@]}"; do systemctl stop "${svc}" >/dev/null 2>&1 || true; done
     systemctl stop 'veiltrium-helper@*.service' >/dev/null 2>&1 || true
-    for u in veiltrium-panel.service veiltrium-helper.socket veiltrium-russia-check.timer veiltrium-scanner-block.timer veiltrium-watch.timer veiltrium-traffic.timer \
+    for u in veiltrium-panel.service veiltrium-helper.socket veiltrium-feeds-refresh.timer veiltrium-feeds-refresh.service veiltrium-feeds.service veiltrium-russia-check.timer veiltrium-scanner-block.timer veiltrium-watch.timer veiltrium-traffic.timer \
              hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service veiltrium-recover.service; do
         systemctl disable --now "${u}" >/dev/null 2>&1 || true
     done

@@ -43,14 +43,12 @@ for list in "" 203.0.113.5,198.51.100.9; do
     if (( n )); then interval=1m; fi
 
     # ---- main client: the subscription decodes to exactly the expected links
-    want="$(hy2_link main 'pa"ss')"
-    for (( i = 0; i < n; i++ )); do want+=$'\n'"$(hy2_link main 'pa"ss' "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))")"; done
-    want+=$'\n'"$(vless_link "${R_UUID}")"
+    want="$(vless_link "${R_UUID}")"
     for (( i = 0; i < n; i++ )); do want+=$'\n'"$(vless_link "${R_UUID}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))")"; done
     b64="$(client_sub_b64 main)"
     check "$(dec "${b64}")" "${want}" "[${tag}] main: subscription = the expected links"
     [[ "${b64}" != *$'\n'* && "${b64}" =~ ^[A-Za-z0-9+/=]+$ ]]; check $? 0 "[${tag}] main: base64 on one line"
-    check "$(dec "${b64}" | wc -l | tr -d ' ')" $(( 2 * (n + 1) - 1 )) "[${tag}] main: link count (no trailing newline)"
+    check "$(dec "${b64}" | wc -l | tr -d ' ')" "$n" "[${tag}] main: link count (no trailing newline)"
     check "$(dec "${b64}" | grep -c '^tt://' || true)" 0 "[${tag}] main: no TrustTunnel link"
 
     # ---- profile: valid, tags, pin
@@ -89,7 +87,7 @@ for list in "" 203.0.113.5,198.51.100.9; do
     jq -e . "${TMPD}/client.singbox.json" >/dev/null; check $? 0 "[${tag}] main: client.singbox.json is valid JSON"
     install -d -m 700 "${CLIENT_FILES_DIR}"
     write_client_bundle "${CLIENT_FILES_DIR}/bob" bob
-    check "$(dec "$(cat "${CLIENT_FILES_DIR}/bob.sub")" | head -1)" "$(hy2_link bob bobpass)" "[${tag}] bob: subscription starts with bob's hysteria2 link"
+    check "$(dec "$(cat "${CLIENT_FILES_DIR}/bob.sub")" | head -1)" "$(vless_link "${CL_UUID[0]}")" "[${tag}] bob: subscription starts with bob's VLESS link"
     check "$(jq -r '.outbounds[] | select(.tag == "reality") | .uuid' "${CLIENT_FILES_DIR}/bob.singbox.json")" 22222222-2222-2222-2222-222222222222 "[${tag}] bob: profile carries bob's UUID"
     before="$(stat -c %Y.%y "${CLIENT_FILES_DIR}/bob.sub")"
     sleep 0.05
@@ -111,5 +109,10 @@ for list in "" 203.0.113.5,198.51.100.9; do
     d="$(client_details eve "" "${CLIENT_FILES_DIR}/eve.txt")"
     grep -q 'This client is disabled' <<<"${d}"; check $? 0 "[${tag}] eve (disabled): section says there are no files"
 done
+
+R_SITE=""
+write_client_bundle "$TMPD/client" main
+[[ ! -e "$TMPD/client.sub" && -s "$TMPD/client.singbox.json" ]]; check $? 0 "HY2 only: pinned JSON, no generic subscription"
+check "$(client_json main "" | jq -r .subscription_base64)" null "HY2 only: no unsafe fallback"
 
 if [[ "${FAIL}" == 0 ]]; then echo "ALL OK"; else echo "FAILED"; exit 1; fi

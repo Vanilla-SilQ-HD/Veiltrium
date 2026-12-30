@@ -51,7 +51,7 @@ info "Report without secrets: ${REPORT_FILE}"
 printf '\n\033[1mServer protection:\033[0m\n'
 info "firewall: open from outside only ${OPEN_PORTS}"
 if [[ "${SCANNER_BLOCK}" == "1" ]]; then
-    info "known scanner networks (Russian state and affiliated) see only SSH; list refreshed weekly"
+    info "known scanner networks are blocked on proxy ports, list refreshed weekly"
 fi
 SSH_NOTE="attempt limits"
 if (( HAVE_PSP == 1 )); then SSH_NOTE+=", PerSourcePenalties"; fi

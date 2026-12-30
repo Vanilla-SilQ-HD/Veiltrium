@@ -26,7 +26,11 @@ helper_main() {
         status|list-clients|check-russia|standby-status) [[ -z "${arg}" ]] || verb="" ;;
         verify-standby) [[ "${arg}" =~ ${STANDBY_RECEIPT_RE} ]] || verb="" ;;
         audit) [[ -z "${arg}" ]] || verb=""; arg=20 ;;
-        show-client) [[ "${arg}" == "main" || "${arg}" =~ ${CLIENT_RE} ]] || verb="" ;;
+        subscribe)
+            if [[ "$arg" =~ ^([a-z0-9][a-z0-9_-]{0,31})\ (singbox|happ|hiddify|hiddify-awg)$ ]]; then
+                cargs=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+            else verb=""; fi ;;
+        subscription|unsubscribe|show-client) [[ "${arg}" == "main" || "${arg}" =~ ${CLIENT_RE} ]] || verb="" ;;
         add-client|remove-client|reset-client|disable-client|enable-client) [[ "${arg}" =~ ${CLIENT_RE} && "${arg}" != "main" ]] || verb="" ;;
         set-client)   # one line, checked as a whole: set-client NAME limit=<bytes|none> expires=<date|none> reset=<mode>
             if [[ "${line}" =~ ${HELPER_SET_RE} && "${BASH_REMATCH[1]}" != "main" ]]; then

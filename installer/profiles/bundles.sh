@@ -6,9 +6,7 @@ client_is_disabled() {
     [[ -n "${i}" && "${CL_STATE[i]:-}" == "disabled" ]]
 }
 
-# The share links of client $1 that a subscription carries, one per line: Hysteria 2 and
-# VLESS Reality, the main server first, then the standby servers (TrustTunnel has no
-# subscription format, its link stays in the client file).
+# Raw links for the advanced view. The native Hysteria client checks pinSHA256.
 client_sub_links() {
     local i
     client_creds "$1"
@@ -16,6 +14,13 @@ client_sub_links() {
     for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
         hy2_link "${CC_USER}" "${CC_PASS}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))"; printf '\n'
     done
+    client_vless_links "$1"
+}
+
+# Generic URI importers can ignore the Hysteria pin while accepting insecure=1.
+client_vless_links() {
+    local i
+    client_creds "$1"
     if [[ -n "${R_SITE}" ]]; then
         vless_link "${CC_UUID}"; printf '\n'
         for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
@@ -27,7 +32,7 @@ client_sub_links() {
 
 # The subscription of client $1: the links joined by newlines (no trailing one), base64 on one line.
 client_sub_b64() {
-    printf '%s' "$(client_sub_links "$1")" | base64 -w0
+    printf '%s' "$(client_vless_links "$1")" | base64 -w0
 }
 
 # A complete sing-box profile (phones: TUN inbound) of client $1 as JSON:
@@ -39,6 +44,7 @@ client_singbox_profile_json() {
 }
 
 client_singbox_full_json() {
+    [[ -n "$PK_SHA" ]] || return 1
     local jauth i objs=() tags=()
     client_creds "$1"
     jauth="$(json_escape "${CC_AUTH}")"
@@ -79,7 +85,8 @@ write_client_bundle() {
         remove_bundles "$1"
         return 0
     fi
-    write_if_changed "$1.sub" "$(client_sub_b64 "$2")"
+    if [[ -n "$R_SITE" ]]; then write_if_changed "$1.sub" "$(client_sub_b64 "$2")"
+    else rm -f -- "$1.sub"; fi
     if (( RU_READY )); then
         profile_file "$1.singbox.full.json" client_singbox_full_json "$2"
         profile_file "$1.singbox.json" singbox_routes < "$1.singbox.full.json"
@@ -98,7 +105,9 @@ phones_section_text() {
     if client_is_disabled "$2"; then
         files="   (This client is disabled: it has no subscription and no sing-box profile.)"
     else
-        files="   Files: $1.singbox.json (sing-box profile), $1.sub (subscription)."
+        files="   Files: $1.singbox.json (sing-box profile)."
+        if [[ -n "$R_SITE" ]]; then files+=" $1.sub (VLESS only)."; fi
+        if (( SUB_ACTIVE )); then files+=$'\n'"   Personal subscription and QR with automatic updates: veiltrium subscribe $2 singbox"; fi
         if (( AWG_ACTIVE )); then
             files+=$'\n'"   AmneziaWG 3.1: $1.awg.conf (full tunnel, QR available). One device per client."
         fi
@@ -107,16 +116,15 @@ phones_section_text() {
             files+=$'\n'"   Direct RU routes (RIPEstat, ${RU_DATE}) in $1.singbox.json. Full tunnel: $1.singbox.full.json."
             if (( AWG_ACTIVE )); then files+=$'\n'"   AmneziaWG desktop: $1.awg.ru.conf (IP ranges only, many routes)."; fi
             if [[ -n "${3:-}" && -s "${TT_DIR}/cert.pem" ]]; then files+=$'\n'"   TrustTunnel CLI with direct RU routes: $1.tt.ru.toml."; fi
-            files+=$'\n'"   Direct connections disclose your own IP. Reimport to update routes. Links and subscriptions carry no routing policy."
+            files+=$'\n'"   Direct connections disclose your own IP. Reimport to update routes. Plain links contain no routing policy."
         fi
     fi
     cat <<EOF
 ${num}) Phones and apps
 ${files}
-   - Apps built on sing-box (Hiddify, NekoBox, Karing, sing-box SFA/SFI): import the sing-box
-     profile with a current core that supports Reality. The Hysteria certificate pin is checked there.
-   - Apps built on Xray (v2rayNG, v2rayN, Happ): paste the subscription (base64) or the links.
-     Hysteria 2 support and its certificate pin vary by app: prefer VLESS Reality there.
+   - For Hysteria 2 use the sing-box profile with public key verification.
+   - For Hiddify choose Russia and enable the regional direct rule once, then import
+     the VLESS or AmneziaWG QR if available. Direct destinations see your real IP.
    - Keenetic router (AWG Manager): VLESS and TrustTunnel by link; Hysteria only as the
      server-group JSON (section 6).
    - If the connection degrades after a few minutes in VPN (TUN) mode on a phone, try the
@@ -229,7 +237,7 @@ SNI:      ${HY2_SNI}  (self-signed certificate, the client checks its fingerprin
 Certificate fingerprint (SHA-256):  ${CERT_SHA}
 Public key fingerprint (sing-box, base64):  ${PK_SHA}
 
-1) Hysteria 2 link for phone and PC (v2rayN, Hiddify, NekoBox, sing-box):
+1) Hysteria 2 link for the official client only (must verify pinSHA256):
 $(hy2_link "${hy_user}" "${hy_pass}")${hy2_sb_links}
    AWG Manager (Keenetic) ignores pinSHA256 in this link and then connects
    WITHOUT checking the certificate. On the router use section 6 instead.

@@ -9,6 +9,7 @@
 #  Generated from installer/modules.txt by tools/build-installer.py.
 #  New supported nodes try AmneziaWG and offer direct RU profiles. Use
 #  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
+#  Set SUB_DOMAIN only with a trusted TLS certificate to enable subscriptions.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
@@ -17,7 +18,7 @@
 #  One run as root, no questions asked:
 #    1. upgrades the system and enables automatic security updates;
 #    2. hardens SSH WITHOUT disabling password login;
-#    3. sets up an nftables firewall: only SSH and the proxy ports are reachable;
+#    3. opens SSH, proxy ports and an optional subscription port with nftables;
 #    4. enables fail2ban and kernel hardening;
 #    5. installs the proxies as separate users in a systemd sandbox;
 #    6. blocks the proxies from reaching the server itself and private networks;
@@ -64,6 +65,10 @@
 #    bash veiltrium.sh --enforce           apply limits and expiry now (the traffic timer does it every 5 minutes)
 #    bash veiltrium.sh --list-clients      the clients of this node
 #    bash veiltrium.sh --show-client NAME  connection details of a client (main: the first one)
+#    bash veiltrium.sh --subscribe NAME FORMAT  issue or replace a personal subscription (singbox, happ, hiddify, hiddify-awg)
+#    bash veiltrium.sh --subscription NAME  show the personal subscription URL and QR
+#    bash veiltrium.sh --unsubscribe NAME   revoke profile downloads
+#    bash veiltrium.sh --refresh-feeds      refresh routes, TLS and subscriptions
 #    bash veiltrium.sh --qr NAME           terminal QR codes of a client's links (main: the first one)
 #    bash veiltrium.sh --traffic           traffic per client (up/down, last seen); --json - for JSON
 #    bash veiltrium.sh --traffic-reset     set all traffic counters to zero
@@ -239,6 +244,16 @@ AWG_STATS="/run/veiltrium-awg/traffic.json"
 RU_ROUTES="${SCANNER_DIR}/ru-routes.json"
 NODE_BIN="/usr/local/lib/veiltrium/veiltrium-node"
 NODE_TOOL=""
+# Node-local HTTPS service. Never export its authority, TLS key or bearer grants.
+SUB_DOMAIN="${SUB_DOMAIN:-}"
+SUB_PORT="${SUB_PORT:-}"
+SUB_CERT="${SUB_CERT:-}"
+SUB_KEY="${SUB_KEY:-}"
+SUB_CONFIG="${SCANNER_DIR}/feeds.conf"
+SUB_GRANTS="${SCANNER_DIR}/feeds"
+SUB_DIR="/var/lib/veiltrium-feeds"
+SUB_GROUP=veiltrium-feeds
+SUB_ACTIVE=0
 AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
 AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
 RU_READY=0; RU_DATE=""
@@ -479,6 +494,7 @@ EOF
 # $3 = server (default: this node), $4 = link name (default: the node name).
 # A user is written as user:password, as the Hysteria URI scheme defines it.
 hy2_link() {
+    [[ -n "$CERT_SHA" ]] || return 1
     local auth
     auth="$(url_encode "$2")"
     if [[ -n "$1" ]]; then auth="$(url_encode "$1"):${auth}"; fi
@@ -2030,6 +2046,7 @@ vless_link() {   # $1 = UUID, $2 = server (default: this node), $3 = link name (
 # ---- sing-box outbound texts (one template each: the main server and every standby) -----
 # $1 = server, $2 = tag, $3 = JSON-escaped Hysteria password.
 hy2_outbound_text() {
+    [[ -n "$PK_SHA" ]] || return 1
     cat <<EOF
 {
   "type": "hysteria2",
@@ -2137,9 +2154,7 @@ client_is_disabled() {
     [[ -n "${i}" && "${CL_STATE[i]:-}" == "disabled" ]]
 }
 
-# The share links of client $1 that a subscription carries, one per line: Hysteria 2 and
-# VLESS Reality, the main server first, then the standby servers (TrustTunnel has no
-# subscription format, its link stays in the client file).
+# Raw links for the advanced view. The native Hysteria client checks pinSHA256.
 client_sub_links() {
     local i
     client_creds "$1"
@@ -2147,6 +2162,13 @@ client_sub_links() {
     for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
         hy2_link "${CC_USER}" "${CC_PASS}" "${STANDBY[i]}" "${LABEL}-standby$(( i + 1 ))"; printf '\n'
     done
+    client_vless_links "$1"
+}
+
+# Generic URI importers can ignore the Hysteria pin while accepting insecure=1.
+client_vless_links() {
+    local i
+    client_creds "$1"
     if [[ -n "${R_SITE}" ]]; then
         vless_link "${CC_UUID}"; printf '\n'
         for (( i = 0; i < ${#STANDBY[@]}; i++ )); do
@@ -2158,7 +2180,7 @@ client_sub_links() {
 
 # The subscription of client $1: the links joined by newlines (no trailing one), base64 on one line.
 client_sub_b64() {
-    printf '%s' "$(client_sub_links "$1")" | base64 -w0
+    printf '%s' "$(client_vless_links "$1")" | base64 -w0
 }
 
 # A complete sing-box profile (phones: TUN inbound) of client $1 as JSON:
@@ -2170,6 +2192,7 @@ client_singbox_profile_json() {
 }
 
 client_singbox_full_json() {
+    [[ -n "$PK_SHA" ]] || return 1
     local jauth i objs=() tags=()
     client_creds "$1"
     jauth="$(json_escape "${CC_AUTH}")"
@@ -2210,7 +2233,8 @@ write_client_bundle() {
         remove_bundles "$1"
         return 0
     fi
-    write_if_changed "$1.sub" "$(client_sub_b64 "$2")"
+    if [[ -n "$R_SITE" ]]; then write_if_changed "$1.sub" "$(client_sub_b64 "$2")"
+    else rm -f -- "$1.sub"; fi
     if (( RU_READY )); then
         profile_file "$1.singbox.full.json" client_singbox_full_json "$2"
         profile_file "$1.singbox.json" singbox_routes < "$1.singbox.full.json"
@@ -2229,7 +2253,9 @@ phones_section_text() {
     if client_is_disabled "$2"; then
         files="   (This client is disabled: it has no subscription and no sing-box profile.)"
     else
-        files="   Files: $1.singbox.json (sing-box profile), $1.sub (subscription)."
+        files="   Files: $1.singbox.json (sing-box profile)."
+        if [[ -n "$R_SITE" ]]; then files+=" $1.sub (VLESS only)."; fi
+        if (( SUB_ACTIVE )); then files+=$'\n'"   Personal subscription and QR with automatic updates: veiltrium subscribe $2 singbox"; fi
         if (( AWG_ACTIVE )); then
             files+=$'\n'"   AmneziaWG 3.1: $1.awg.conf (full tunnel, QR available). One device per client."
         fi
@@ -2238,16 +2264,15 @@ phones_section_text() {
             files+=$'\n'"   Direct RU routes (RIPEstat, ${RU_DATE}) in $1.singbox.json. Full tunnel: $1.singbox.full.json."
             if (( AWG_ACTIVE )); then files+=$'\n'"   AmneziaWG desktop: $1.awg.ru.conf (IP ranges only, many routes)."; fi
             if [[ -n "${3:-}" && -s "${TT_DIR}/cert.pem" ]]; then files+=$'\n'"   TrustTunnel CLI with direct RU routes: $1.tt.ru.toml."; fi
-            files+=$'\n'"   Direct connections disclose your own IP. Reimport to update routes. Links and subscriptions carry no routing policy."
+            files+=$'\n'"   Direct connections disclose your own IP. Reimport to update routes. Plain links contain no routing policy."
         fi
     fi
     cat <<EOF
 ${num}) Phones and apps
 ${files}
-   - Apps built on sing-box (Hiddify, NekoBox, Karing, sing-box SFA/SFI): import the sing-box
-     profile with a current core that supports Reality. The Hysteria certificate pin is checked there.
-   - Apps built on Xray (v2rayNG, v2rayN, Happ): paste the subscription (base64) or the links.
-     Hysteria 2 support and its certificate pin vary by app: prefer VLESS Reality there.
+   - For Hysteria 2 use the sing-box profile with public key verification.
+   - For Hiddify choose Russia and enable the regional direct rule once, then import
+     the VLESS or AmneziaWG QR if available. Direct destinations see your real IP.
    - Keenetic router (AWG Manager): VLESS and TrustTunnel by link; Hysteria only as the
      server-group JSON (section 6).
    - If the connection degrades after a few minutes in VPN (TUN) mode on a phone, try the
@@ -2360,7 +2385,7 @@ SNI:      ${HY2_SNI}  (self-signed certificate, the client checks its fingerprin
 Certificate fingerprint (SHA-256):  ${CERT_SHA}
 Public key fingerprint (sing-box, base64):  ${PK_SHA}
 
-1) Hysteria 2 link for phone and PC (v2rayN, Hiddify, NekoBox, sing-box):
+1) Hysteria 2 link for the official client only (must verify pinSHA256):
 $(hy2_link "${hy_user}" "${hy_pass}")${hy2_sb_links}
    AWG Manager (Keenetic) ignores pinSHA256 in this link and then connects
    WITHOUT checking the certificate. On the router use section 6 instead.
@@ -2690,7 +2715,7 @@ json_emit() {
     local tmp
     if [[ "${JSON_OUT}" == "-" ]]; then
         cat >&8
-    elif [[ "${MODE:-}" == show-client && "${JSON_OUT}" != /dev/null ]]; then
+    elif [[ ( "${MODE:-}" == show-client || "${MODE:-}" == subscribe || "${MODE:-}" == subscription ) && "${JSON_OUT}" != /dev/null ]]; then
         tmp="$(mktemp -- "${JSON_OUT}.XXXXXXXX")" || die "Cannot create a private client document."
         if ! cat > "${tmp}" || ! jq -e 'type == "object"' "${tmp}" >/dev/null || ! mv -fT -- "${tmp}" "${JSON_OUT}"; then
             rm -f -- "${tmp}"
@@ -3030,6 +3055,7 @@ client_json() {
         --rawfile links "${b}.links" --rawfile tt <(printf '%s' "$2") --rawfile tt_sb <(printf '%s' "${3:-}") \
         --rawfile sub_b64 <(printf '%s' "${sub_b64}") --rawfile awg "${config}" --rawfile awg_ru "${direct}" \
         --rawfile ttc "${tt}" --rawfile ttc_ru "${tt_ru}" --slurpfile ips "${ipfile}" \
+        --argjson feed "$(feed_status "$1")" \
         --argjson routing "$(routing_json)" --argjson lim "$(client_limits_json "$1")" \
         --argjson traffic "$(traffic_client_json "$1")" '
         def lines: split("\n") | map(select(length > 0));
@@ -3061,6 +3087,7 @@ client_json() {
            singbox_profile: ($split // $full[0]),
            traffic: $traffic}
          + (if $split!=null then {singbox_full:$full[0]} else {} end)
+         + (if $feed!=null then {subscription:$feed} else {} end)
          + (if $routing.requested then {routing:$routing} else {} end)
          + (if $awg!="" then {amneziawg:{config:$awg, config_ru:(if $awg_ru!="" then $awg_ru else null end), ip_list:($ips[0] // null)}} else {} end)'
 }
@@ -3261,7 +3288,21 @@ clients_change() {
         files+=("${AWG_STATE}" "${AWG_SERVER}")
         if (( AWG_ACTIVE )); then svcs+=$'\n'veiltrium-awg.service; fi
     fi
+    # A reset, deletion or deactivation must never grant the next owner
+    # access by way of an old link. Restore both files on a failed change.
+    local -a revoke=()
+    if [[ -d "$SUB_GRANTS" ]]; then
+        for f in "${regs[@]}"; do
+            k="${f##*/}"; k="${k%.env}"
+            if [[ "$mode" == apply ]] && ! grep -qx 'C_STATE=disabled' "$TMPD/apply/$k.env"; then continue; fi
+            if feed_load "$k"; then
+                files+=("$SUB_GRANTS/$k" "$FEED_FILE")
+                revoke+=("$k")
+            fi
+        done
+    fi
     txn_begin clients "${svcs}" "${files[@]}"
+    for k in "${revoke[@]}"; do feed_drop "$k"; done
     case "${mode}" in
         add|reset) mv -f "${TMPD}/client.env" "${reg}" ;;
         apply) for f in "${staged[@]}"; do mv -f "${TMPD}/apply/${f}" "${CLIENTS_DIR}/${f}"; done ;;
@@ -3392,6 +3433,7 @@ clients_change() {
         changed+=("${f%.env}")
     done
     write_client_files "${changed[@]}"
+    if [[ "$old_auth" != "$H_AUTH" ]]; then feed_refresh main; fi
     write_probe_profile
     CLIENT_FILES_STALE=0
     # the report keeps its checks; only the client numbers change
@@ -3745,7 +3787,11 @@ helper_main() {
         status|list-clients|check-russia|standby-status) [[ -z "${arg}" ]] || verb="" ;;
         verify-standby) [[ "${arg}" =~ ${STANDBY_RECEIPT_RE} ]] || verb="" ;;
         audit) [[ -z "${arg}" ]] || verb=""; arg=20 ;;
-        show-client) [[ "${arg}" == "main" || "${arg}" =~ ${CLIENT_RE} ]] || verb="" ;;
+        subscribe)
+            if [[ "$arg" =~ ^([a-z0-9][a-z0-9_-]{0,31})\ (singbox|happ|hiddify|hiddify-awg)$ ]]; then
+                cargs=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+            else verb=""; fi ;;
+        subscription|unsubscribe|show-client) [[ "${arg}" == "main" || "${arg}" =~ ${CLIENT_RE} ]] || verb="" ;;
         add-client|remove-client|reset-client|disable-client|enable-client) [[ "${arg}" =~ ${CLIENT_RE} && "${arg}" != "main" ]] || verb="" ;;
         set-client)   # one line, checked as a whole: set-client NAME limit=<bytes|none> expires=<date|none> reset=<mode>
             if [[ "${line}" =~ ${HELPER_SET_RE} && "${BASH_REMATCH[1]}" != "main" ]]; then
@@ -4307,6 +4353,7 @@ import_node() {
     VT_PASS=""
     export_unpack "${imp}/export.tar" "${imp}/tree"
     import_identity_ok "${imp}/tree"
+    if [[ -d "$SUB_GRANTS" ]]; then feed_clear; fi
     import_place "${imp}/tree"
     IMPORTED=1
     IMPORT_OLD_IP="$(sed -n 's/^ip=//p' "${imp}/tree/meta")"
@@ -4346,6 +4393,10 @@ Usage: veiltrium COMMAND [NAME|FILE]
   enable NAME      accept a disabled client again
   show NAME        connection details of a client (main: the first one)
   qr NAME          QR codes of a client's links
+  subscribe NAME singbox|happ|hiddify|hiddify-awg   issue or rotate a personal HTTPS subscription
+  subscription NAME     show the current secret link and QR
+  unsubscribe NAME      revoke profile downloads (disable the client to stop VPN access)
+  refresh-feeds         refresh published profiles, routes and renewed TLS credentials
   traffic          traffic per client
   export FILE      pack this node for a new server (encrypted with a passphrase)
   standby-status   compare stored standby snapshots with the current node
@@ -4379,6 +4430,7 @@ case "${cmd}" in
     enable)         set -- --enable-client "$@" ;;
     show)           set -- --show-client "$@" ;;
     qr)             set -- --qr "$@" ;;
+    subscribe|subscription|unsubscribe|refresh-feeds) set -- "--$cmd" "$@" ;;
     traffic)        set -- --traffic "$@" ;;
     export)         set -- --export "$@" ;;
     standby-status) set -- --standby-status "$@" ;;
@@ -4421,12 +4473,12 @@ qr_links() {
 
 # Terminal QR codes (the output carries secrets: terminal only, never a log).
 qr_show() {
-    local file="$1" link proto frag cap n=0
+    local file="$1" link proto frag cap n=0 hy2=0
     command -v qrencode >/dev/null 2>&1 || die "qrencode is missing: run the installer once (bash $0) first."
     while IFS= read -r link; do
         [[ -n "${link}" ]] || continue
         case "${link}" in
-            hysteria2://*) proto="Hysteria 2" ;;
+            hysteria2://*) hy2=1; continue ;;
             vless://*)     proto="VLESS Reality" ;;
             *)             proto="TrustTunnel" ;;
         esac
@@ -4438,13 +4490,23 @@ qr_show() {
             printf '(this link is too long for a QR code: copy it from --show-client)\n'
         fi
     done < <(qr_links "${file}")
-    (( n > 0 )) || die "no links found in ${file}."
+    if (( hy2 )); then
+        printf '\nHysteria 2: use a pinned sing-box profile. Generic QR readers may discard pinSHA256.\n'
+    fi
+    if (( SUB_ACTIVE )); then
+        printf 'Use veiltrium subscribe NAME singbox for a personal QR with automatic updates.\n'
+    fi
+    (( n || hy2 || AWG_ACTIVE )) || die "no links found in ${file}."
+    printf 'Hiddify: for direct RU traffic, choose Russia and enable its regional direct rule once. Sites see your IP.\n'
     if (( AWG_ACTIVE )) && [[ -s "${file%.txt}.awg.conf" ]]; then
-        printf '\nAmneziaWG 3.1 (full tunnel; direct RU routes require the separate file)\n'
+        printf '\nAmneziaWG 3.1 (full tunnel unless your app adds routing rules)\n'
+        printf 'Hiddify link: awg://'
+        base64 -w0 < "${file%.txt}.awg.conf"
+        printf '\n'
         qrencode -t ansiutf8 < "${file%.txt}.awg.conf" || warn "Import the .awg.conf file instead."
     fi
-    if [[ -s "${file%.txt}.sub" ]]; then
-        printf '\nSubscription (base64)\n'
+    if [[ -s "${file%.txt}.sub" ]] && base64 -d < "${file%.txt}.sub" | awk '!/^vless:\/\//{bad=1} END{exit bad || !NR}'; then
+        printf '\nVLESS links (base64)\n'
         if ! qrencode -t ansiutf8 < "${file%.txt}.sub"; then
             printf '(the subscription is too long for a QR code: copy it from %s)\n' "${file%.txt}.sub"
         fi
@@ -4905,7 +4967,8 @@ audit_show() {   # $1 = how many lines; JSON_OUT set: a JSON array
 # Removes what Veiltrium created for the VPN. Fixed lists only: nothing is found by a
 # pattern. SSH settings, fail2ban, automatic updates, journald and the kernel hardening
 # stay (uninstall_kept_paths); so does the audit log.
-UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
+UNINSTALL_UNITS=(veiltrium-feeds.service veiltrium-feeds-refresh.service veiltrium-feeds-refresh.timer
+    hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service
     veiltrium-panel.service veiltrium-helper.socket veiltrium-helper@.service
     veiltrium-recover.service veiltrium-scanner-block.service veiltrium-scanner-block.timer
     veiltrium-russia-check.service veiltrium-russia-check.timer
@@ -4913,7 +4976,7 @@ UNINSTALL_UNITS=(hysteria-server.service xray.service trusttunnel.service veiltr
 # created by systemd-run (a change in progress, a Reality trial): gone after a stop
 UNINSTALL_RUNTIME_UNITS=(veiltrium-watchdog.timer veiltrium-watchdog.service
     veiltrium-trial-end.timer veiltrium-trial-end.service)
-UNINSTALL_USERS=(hysteria xray trusttunnel veiltrium-awg veiltrium-panel)
+UNINSTALL_USERS=(veiltrium-feeds hysteria xray trusttunnel veiltrium-awg veiltrium-panel)
 
 # Every path that is removed, one per line (files, directories, binaries, unit files).
 uninstall_paths() {
@@ -4924,6 +4987,7 @@ uninstall_paths() {
         /var/lib/systemd/timers/stamp-veiltrium-scanner-block.timer \
         /var/lib/systemd/timers/stamp-veiltrium-russia-check.timer \
         /var/lib/systemd/timers/stamp-veiltrium-watch.timer /var/lib/systemd/timers/stamp-veiltrium-traffic.timer \
+        "${SUB_DIR}" /var/lib/systemd/timers/stamp-veiltrium-feeds-refresh.timer \
         "${CLI_BIN}" "${CLI_BIN}.new" "${TRAFFIC_LOCK}" \
         "${HY2_BIN}" "${XRAY_BIN}" "${TT_BIN}" "${PANEL_BIN}" "${SCANNER_BIN}" "${RECOVER_BIN}" \
         "${HY2_DIR}" "${XRAY_DIR}" "${TT_DIR}" "${SCANNER_DIR}" "${PANEL_ETC}" "${STATE_DIR}" "${PANEL_LIB}" \
@@ -5077,7 +5141,7 @@ uninstall_main() {
     step_mark stop
     for svc in "${UNINSTALL_RUNTIME_UNITS[@]}"; do systemctl stop "${svc}" >/dev/null 2>&1 || true; done
     systemctl stop 'veiltrium-helper@*.service' >/dev/null 2>&1 || true
-    for u in veiltrium-panel.service veiltrium-helper.socket veiltrium-russia-check.timer veiltrium-scanner-block.timer veiltrium-watch.timer veiltrium-traffic.timer \
+    for u in veiltrium-panel.service veiltrium-helper.socket veiltrium-feeds-refresh.timer veiltrium-feeds-refresh.service veiltrium-feeds.service veiltrium-russia-check.timer veiltrium-scanner-block.timer veiltrium-watch.timer veiltrium-traffic.timer \
              hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service veiltrium-recover.service; do
         systemctl disable --now "${u}" >/dev/null 2>&1 || true
     done
@@ -5133,7 +5197,7 @@ node_tool() {
 }
 
 prepare_node() {
-    if [[ "${AWG_ENABLE}" == 0 && ! -e "${AWG_STATE}" && "${RU_BYPASS}" == 0 ]]; then return 0; fi
+    if [[ "${AWG_ENABLE}" == 0 && ! -e "${AWG_STATE}" && "${RU_BYPASS}" == 0 && "$SUB_ACTIVE" == 0 ]]; then return 0; fi
     node_tool
     install -d -m 755 "${PANEL_LIB}"
 }
@@ -5391,6 +5455,233 @@ singbox_routes() {
                           {ip_cidr: $policy[0].direct, outbound: "direct"}]'
 }
 
+# ---- Per-device HTTPS subscriptions -----------------------------------------
+# All mutations run under the existing installer lock. Keep bearer tokens in
+# root-only files. The HTTPS UID can read published snapshots by digest only.
+feed_config() {
+    local domain="" port="" cert="" key="" feed_extra=""
+    SUB_ACTIVE=0; FEED_MOVE=0
+    if [[ "$SUB_DOMAIN" == none ]]; then return 0; fi
+    if [[ -f "$SUB_CONFIG" ]]; then
+        read -r domain port cert key feed_extra < "$SUB_CONFIG" || die "Cannot read subscription settings."
+        [[ -z "$feed_extra" ]] || die "Invalid subscription settings."
+    fi
+    SUB_DOMAIN="${SUB_DOMAIN:-$domain}"
+    if [[ -z "$SUB_DOMAIN" && -z "$SUB_PORT$SUB_CERT$SUB_KEY" ]]; then return 0; fi
+    [[ "$SUB_DOMAIN" =~ $DOMAIN_RE && ${#SUB_DOMAIN} -le 253 ]] || die "SUB_DOMAIN requires a DNS name, without scheme or path."
+    SUB_DOMAIN="${SUB_DOMAIN,,}"
+    if [[ "$domain" != "$SUB_DOMAIN" ]]; then cert=""; key=""; fi
+    SUB_PORT="${SUB_PORT:-${port:-9443}}"
+    [[ "$SUB_PORT" =~ ^[1-9][0-9]{3,4}$ ]] && (( SUB_PORT >= 1024 && SUB_PORT <= 65535 )) ||
+        die "SUB_PORT must be 1024-65535."
+    SUB_CERT="${SUB_CERT:-${cert:-/etc/letsencrypt/live/$SUB_DOMAIN/fullchain.pem}}"
+    SUB_KEY="${SUB_KEY:-${key:-/etc/letsencrypt/live/$SUB_DOMAIN/privkey.pem}}"
+    local file
+    for file in "$SUB_CERT" "$SUB_KEY"; do
+        [[ "$file" =~ ^/[a-zA-Z0-9/_.-]+$ && "$file" != *..* ]] || die "Invalid subscription TLS path."
+    done
+    SUB_ACTIVE=1
+    if [[ -n "$domain" && "$domain:$port" != "$SUB_DOMAIN:$SUB_PORT" ]]; then FEED_MOVE=1; fi
+}
+
+feed_check_tls() {
+    [[ -s "$SUB_CERT" && -s "$SUB_KEY" ]] || die "Provide a trusted full chain and private key with SUB_CERT and SUB_KEY."
+    [[ "$(stat -Lc %u "$SUB_KEY")" == 0 && "$(stat -Lc %a "$SUB_KEY")" =~ ^[46]00$ ]] ||
+        die "The subscription TLS key must belong to root and be mode 0600 or 0400."
+    "$1" feed-check "$SUB_DOMAIN" "$SUB_CERT" "$SUB_KEY" || die "Invalid subscription TLS credentials."
+}
+
+# LoadCredential takes a snapshot at service start. Only restart for changed
+# credentials, unit or executable, and only after a successful TLS check.
+feed_reload_tls() {
+    local state="$SCANNER_DIR/feeds.sha256" sum code
+    sum="$(sha256sum "$SUB_CERT" "$NODE_BIN" /etc/systemd/system/veiltrium-feeds.service | sha256sum | cut -d' ' -f1)"
+    if [[ ! -s "$state" || "$(< "$state")" != "$sum" ]] || ! systemctl is-active --quiet veiltrium-feeds.service; then
+        systemctl restart veiltrium-feeds.service
+        # Probe only the local TLS listener. No client token ever leaves the registry.
+        code="$(curl -q --noproxy '*' --resolve "$SUB_DOMAIN:$SUB_PORT:127.0.0.1" --silent \
+            --retry 4 --retry-connrefused --retry-delay 1 --max-time 5 -o /dev/null -w '%{http_code}' \
+            "https://$SUB_DOMAIN:$SUB_PORT/")" && [[ "$code" == 404 ]] && systemctl is-active --quiet veiltrium-feeds.service ||
+            die "Local subscription TLS check failed."
+        write_if_changed "$state" "$sum" $'\n'
+    fi
+}
+
+feed_digest() {
+    printf '%s' "$1" | sha256sum | cut -d' ' -f1
+}
+
+feed_load() {
+    local feed_extra=""
+    FEED_TOKEN=""; FEED_KIND=""; FEED_FILE=""
+    [[ "$1" =~ $CLIENT_RE ]] || die "Invalid subscription client."
+    [[ -f "$SUB_GRANTS/$1" ]] || return 1
+    read -r FEED_TOKEN FEED_KIND feed_extra < "$SUB_GRANTS/$1" || die "Invalid subscription grant."
+    [[ "$FEED_TOKEN" =~ ^[a-f0-9]{64}$ && -z "$feed_extra" ]] || die "Invalid subscription grant."
+    case "$FEED_KIND" in singbox|happ|hiddify|hiddify-awg) ;; *) die "Unknown subscription format." ;; esac
+    FEED_FILE="$SUB_DIR/$(feed_digest "$FEED_TOKEN")"
+}
+
+feed_drop() {
+    if feed_load "$1"; then
+        rm -f -- "$FEED_FILE" "$SUB_GRANTS/$1"
+    fi
+}
+
+feed_clear() {
+    local f
+    for f in "$SUB_DIR"/* "$SUB_DIR"/.profile.*; do
+        [[ -f "$f" && "${f##*/}" =~ ^([a-f0-9]{64}|\.profile\.[a-zA-Z0-9]{8})$ ]] || continue
+        rm -f -- "$f"
+    done
+    for f in "$SUB_GRANTS"/* "$SUB_GRANTS"/.*.new; do
+        [[ -f "$f" ]] || continue
+        [[ "${f##*/}" =~ $CLIENT_RE || "${f##*/}" =~ ^\.[a-z0-9][a-z0-9_-]{0,31}\.new$ ]] || continue
+        rm -f -- "$f"
+    done
+}
+
+# Render only the selected app's credentials. A missing pin cannot silently
+# degrade a Hysteria profile into ordinary insecure TLS.
+feed_render() {
+    local name="$1" kind="$2" base="$TMPD/feed" date=""
+    : > "$base.fallback" || return 1
+    case "$kind" in
+        singbox)
+            [[ "$PK_SHA" =~ ^[A-Za-z0-9+/]{43}=$ ]] || return 1
+            client_singbox_full_json "$name" > "$base.full" || return 1
+            if (( RU_READY )) && [[ -n "$RU_DATE" ]]; then
+                singbox_routes < "$base.full" > "$base.body" || return 1
+                cp "$base.full" "$base.fallback" || return 1
+                date="$RU_DATE"
+            else
+                cp "$base.full" "$base.body" || return 1
+            fi ;;
+        happ|hiddify)
+            [[ -n "$R_SITE" && -n "$R_PUB" && -n "$R_SID" ]] || return 1
+            client_vless_links "$name" > "$base.links" || return 1
+            if [[ "$kind" == happ ]]; then
+                happ_profile "$RU_BYPASS" "$name" > "$base.body" || return 1
+            else
+                cp "$base.links" "$base.body" || return 1
+            fi ;;
+        hiddify-awg)
+            (( AWG_ACTIVE )) || return 1
+            "$NODE_BIN" profile "$AWG_STATE" "$name" "$HOST" > "$base.conf" || return 1
+            printf 'awg://' > "$base.body" || return 1
+            base64 -w0 < "$base.conf" >> "$base.body" || return 1 ;;
+        *) return 1 ;;
+    esac
+    jq -ecn --arg format "$kind" --arg date "$date" --rawfile body "$base.body" --rawfile fallback "$base.fallback" '
+        select(($body|length)>0) | {format:$format, date:$date, body:$body, fallback:$fallback}' > "$base.json" || return 1
+    [[ -s "$base.json" ]] && (( $(stat -c %s "$base.json") <= 3145728 ))
+}
+
+# Happ loads its own GeoIP data. Sending the full policy also clears an older
+# direct rule when the operator switches the node back to a full tunnel.
+happ_profile() {
+    local data
+    data="$(jq -cn --arg direct "$1" --arg name "Veiltrium-$SUB_DOMAIN-$2" '
+        {Name:$name,GlobalProxy:"true",DomainStrategy:"IPIfNonMatch",
+         DirectSites:(if $direct=="1" then ["domain:ru","domain:xn--p1ai","domain:xn--80adxhks"] else [] end),
+         DirectIp:(if $direct=="1" then ["geoip:ru"] else [] end)}
+        | @base64' -r)" || return 1
+    printf 'happ://routing/onadd/%s\n' "$data" || return 1
+    cat "$TMPD/feed.links"
+}
+
+feed_publish() {
+    local dest="$1" temp
+    if cmp -s "$TMPD/feed.json" "$dest"; then return 0; fi
+    temp="$(mktemp "$SUB_DIR/.profile.XXXXXXXX")"
+    if ! install -m 640 -g "$SUB_GROUP" "$TMPD/feed.json" "$temp" || ! mv -fT "$temp" "$dest"; then
+        rm -f -- "$temp" "$dest"
+        die "Could not publish the subscription."
+    fi
+}
+
+feed_active_client() {
+    [[ "$1" == main || -n "$(client_index "$1")" ]] && ! client_is_disabled "$1"
+}
+
+feed_refresh() {
+    local name="$1"
+    if (( SUB_ACTIVE )) && feed_load "$name"; then
+        if ! feed_active_client "$name"; then feed_drop "$name"; return 0; fi
+        if ! feed_render "$name" "$FEED_KIND"; then
+            rm -f -- "$FEED_FILE"
+            warn "Subscription for $name is unavailable. Check the selected protocol."
+            return 0
+        fi
+        feed_publish "$FEED_FILE"
+    fi
+}
+
+feed_refresh_all() {
+    local f
+    (( SUB_ACTIVE )) || return 0
+    for f in "$SUB_GRANTS"/*; do
+        [[ -f "$f" ]] || continue
+        feed_refresh "${f##*/}"
+    done
+}
+
+feed_status() {
+    local name="$1" kind="" available=false ready=false
+    if (( !SUB_ACTIVE )); then printf 'null\n'; return 0; fi
+    if feed_load "$name"; then
+        kind="$FEED_KIND"
+        if [[ -s "$FEED_FILE" ]]; then available=true; fi
+    fi
+    if systemctl is-active --quiet veiltrium-feeds.service; then ready=true; fi
+    jq -nc --arg format "$kind" --argjson ready "$ready" --argjson available "$available" \
+        '{format:$format,ready:$ready,available:$available}'
+}
+
+feed_command() {
+    local name="$1" action="$2" kind="$3" url="" link="" result token digest
+    [[ "$name" =~ $CLIENT_RE ]] || die "Invalid subscription client."
+    if [[ "$action" == unsubscribe ]]; then
+        feed_drop "$name"
+        result='{"ok":true,"format":"","available":false}'
+    else
+        (( SUB_ACTIVE )) || die "Set SUB_DOMAIN and install a trusted certificate first."
+        feed_active_client "$name" || die "An active client is required."
+        systemctl is-active --quiet veiltrium-feeds.service || die "The subscription service is not running."
+        if [[ "$action" == subscribe ]]; then
+            feed_render "$name" "$kind" || die "Unavailable subscription. Choose singbox, happ, hiddify or hiddify-awg with the corresponding protocol enabled."
+            token="$(openssl rand -hex 32)"
+            [[ "$token" =~ ^[a-f0-9]{64}$ ]] || die "Could not issue a subscription token."
+            digest="$(feed_digest "$token")"
+            install -m 600 /dev/null "$SUB_GRANTS/.$name.new"
+            printf '%s %s\n' "$token" "$kind" > "$SUB_GRANTS/.$name.new"
+            feed_drop "$name"
+            mv -fT "$SUB_GRANTS/.$name.new" "$SUB_GRANTS/$name"
+            feed_publish "$SUB_DIR/$digest"
+        fi
+        feed_load "$name" && [[ -s "$FEED_FILE" ]] || die "No active subscription for this client."
+        url="https://$SUB_DOMAIN:$SUB_PORT/s/$FEED_TOKEN"
+        case "$FEED_KIND" in
+            singbox) link="sing-box://import-remote-profile?url=$(url_encode "$url")#Veiltrium-$name" ;;
+            happ) link="$url" ;;
+            hiddify*) link="hiddify://import/$url#Veiltrium-$name" ;;
+        esac
+        result="$(jq -nc --arg format "$FEED_KIND" --rawfile url <(printf %s "$url") --rawfile link <(printf %s "$link") \
+            '{ok:true,format:$format,available:true,url:$url,link:$link}')"
+    fi
+    if [[ -n "$JSON_OUT" ]]; then printf '%s\n' "$result" | json_emit
+    elif [[ -n "$link" ]]; then
+        printf 'Personal subscription (keep private)\n%s\n' "$url"
+        if [[ "$link" != "$url" ]]; then printf '%s\n' "$link"; fi
+        if [[ "$FEED_KIND" == hiddify* ]]; then
+            printf 'For direct RU traffic choose Russia in Hiddify and enable its regional direct rule.\n'
+        elif [[ "$RU_BYPASS" == 1 && ( "$FEED_KIND" == happ || "$RU_READY" == 1 ) ]]; then
+            printf 'Direct RU traffic exposes your IP to matching destinations.\n'
+        else printf 'Full tunnel for public destinations.\n'; fi
+        if command -v qrencode >/dev/null; then printf '%s' "$link" | qrencode -t ansiutf8; fi
+    else printf 'Subscription revoked. Previously imported VPN credentials remain usable until disabled or reset.\n'; fi
+}
+
 # nftables: own table only. $1 = 1 to open the VLESS Reality port.
 firewall_text() {
     local reality_on="$1" reality_in="" reality_out="" reality_egress=""
@@ -5418,6 +5709,9 @@ firewall_text() {
         reality_in+="        meta l4proto { tcp, udp } th dport ${TT_PORT} accept"$'\n'
         reality_out+="        meta skuid ${TT_UID} jump proxy_egress"$'\n'
         reality_egress+="        meta l4proto { tcp, udp } th sport ${TT_PORT} accept"$'\n'
+    fi
+    if (( SUB_ACTIVE )); then
+        reality_in+="        tcp dport ${SUB_PORT} accept  # Veiltrium profile HTTPS"$'\n'
     fi
     if [[ "${SCANNER_BLOCK}" == "1" ]]; then
         # Proxy ports only: SSH stays reachable even if the list ever covers our own network.
@@ -5585,6 +5879,7 @@ apply_firewall() {
     OPEN_PORTS="SSH ${SSH_PORTS[*]}/TCP, ${HY2_PORT}/UDP (Hysteria)"
     if [[ "${reality_on}" == "1" ]]; then OPEN_PORTS+=", ${REALITY_PORT}/TCP (VLESS Reality)"; fi
     if [[ "${TT_ENABLE}" == "1" ]]; then OPEN_PORTS+=", ${TT_PORT}/TCP+UDP (TrustTunnel)"; fi
+    if (( SUB_ACTIVE )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
     if (( AWG_ACTIVE )); then OPEN_PORTS+=", ${AWG_LISTEN}/UDP (AmneziaWG)"; fi
 }
 
@@ -5627,6 +5922,9 @@ Settings (environment variables, saved where noted):
   HY2_SNI=name | auto               Hysteria SNI and certificate name (saved)
   HY2_MASQUERADE_URL=url | auto     Hysteria masquerade page (saved)
   TT_SNI=name | auto                TrustTunnel hostname and certificate name (saved)
+  SUB_DOMAIN=feeds.example.org      enable HTTPS subscriptions (none to disable and revoke all)
+  SUB_PORT=9443                     subscription TCP port, 1024-65535
+  SUB_CERT=PATH SUB_KEY=PATH         trusted chain and key (default /etc/letsencrypt/live/$SUB_DOMAIN)
   PANEL_ENABLE=0                    no web panel (it listens on 127.0.0.1 only; SSH tunnel)
   PANEL_PORT=2096                   the panel's port on 127.0.0.1 (saved)
   PANEL_VPN=0                       the panel through the SSH tunnel only (default 1: also through
@@ -5746,6 +6044,14 @@ while (( $# )); do
         --json) JSON_OUT="${2:-}"; [[ -n "${JSON_OUT}" ]] || die "--json needs a file name"; shift ;;
         --add-client|--remove-client|--show-client|--reset-client|--qr|--set-client|--disable-client|--enable-client)
             MODE="${1#--}"; CLIENT_ARG="${2:-}"; [[ -n "${CLIENT_ARG}" ]] || die "$1 needs a client name"; shift ;;
+        --subscribe|--subscription|--unsubscribe)
+            MODE="${1#--}"; CLIENT_ARG="${2:-}"
+            [[ "$CLIENT_ARG" =~ $CLIENT_RE ]] || die "$1 needs a valid client name"
+            shift; SUB_FORMAT=""
+            if [[ "$MODE" == subscribe ]]; then
+                case "${2:-}" in singbox|happ|hiddify|hiddify-awg) SUB_FORMAT="$2"; shift ;; *) die "Use --subscribe NAME singbox|happ|hiddify|hiddify-awg" ;; esac
+            fi ;;
+        --refresh-feeds) MODE="refresh-feeds" ;;
         --enforce) MODE="enforce" ;;
         --limit)
             [[ -n "${2:-}" ]] || die "--limit needs a size (for example 50G, or none)"
@@ -5858,6 +6164,7 @@ case "${MODE}" in
         if [[ -n "${NODE_IMPORT_FILE}" ]]; then AUDIT_ACTION="import"; AUDIT_TARGET="${NODE_IMPORT_FILE##*/}"
         else AUDIT_ACTION="install"; fi ;;
     add-client|remove-client|reset-client|set-client|disable-client|enable-client) AUDIT_ACTION="${MODE}"; AUDIT_TARGET="${CLIENT_ARG}" ;;
+    subscribe|unsubscribe) AUDIT_ACTION="$MODE"; AUDIT_TARGET="$CLIENT_ARG" ;;
     enforce) AUDIT_ACTION="enforce" ;;
     export) AUDIT_ACTION="export"; AUDIT_TARGET="${EXPORT_FILE##*/}" ;;
     panel-password|uninstall|traffic-reset|verify-standby) AUDIT_ACTION="${MODE}" ;;
@@ -5901,14 +6208,34 @@ if [[ "${MODE}" != "install" ]]; then
     load_tt_state
     load_probe_env
     load_ports
-    case "${MODE}" in status|standby-status|standby-receipt|verify-standby|list-clients|show-client|qr|add-client|remove-client|reset-client|set-client|disable-client|enable-client|enforce|trial) load_clients ;; esac
+    case "${MODE}" in subscribe|subscription|unsubscribe|refresh-feeds|status|standby-status|standby-receipt|verify-standby|list-clients|show-client|qr|add-client|remove-client|reset-client|set-client|disable-client|enable-client|enforce|trial) load_clients ;; esac
     load_node_name
+    SUB_DOMAIN=""; SUB_PORT=""; SUB_CERT=""; SUB_KEY=""
+    feed_config
     load_awg
     load_ru_routes
     set_hy2_auth_main
     PUBLIC_IP="${PUBLIC_IP:-${PROBE_SERVER}}"
     if [[ -n "${H_PORT}" ]]; then HY2_PORT="${H_PORT}"; fi
     case "${MODE}" in
+        subscribe|subscription|unsubscribe|refresh-feeds)
+            [[ -n "$H_PASSWORD" && -n "$PUBLIC_IP" ]] || die "No installed node."
+            node_context
+            if (( ! HAVE_REALITY )); then R_SITE=""; fi
+            if [[ "$MODE" == refresh-feeds ]]; then
+                (( SUB_ACTIVE )) || exit 0
+                feed_check_tls "$NODE_BIN"
+                feed_reload_tls
+                if [[ "$RU_BYPASS" == 1 ]]; then
+                    NODE_TOOL="$NODE_BIN"
+                    start_ru_routes
+                    finish_ru_routes
+                fi
+                feed_refresh_all
+            else
+                feed_command "$CLIENT_ARG" "$MODE" "$SUB_FORMAT"
+            fi
+            exit 0 ;;
         standby-status|standby-receipt|verify-standby)
             [[ -n "${H_PASSWORD}" && -n "${PROBE_KEY}" ]] || die "no installed node with a probe key; run the installer first."
             command -v jq >/dev/null 2>&1 || die "jq is missing."
@@ -6004,6 +6331,7 @@ if [[ "${MODE}" != "install" ]]; then
             [[ -n "${H_PASSWORD}" && -n "${PUBLIC_IP}" && -s "${CLIENT_FILE}" ]] \
                 || die "this server has no installed node yet: run the installer once (bash $0) first."
             node_context
+            if (( ! HAVE_REALITY )); then R_SITE=""; fi
             case "${MODE}" in
                 list-clients)
                     if [[ -n "${JSON_OUT}" ]]; then clients_json | json_emit; else clients_list; fi ;;
@@ -6237,6 +6565,10 @@ if [[ -n "${AWG_MTU}" && "${AWG_MTU}" != auto ]]; then
     [[ "${AWG_MTU}" =~ ^1[0-9]{3}$ ]] && (( AWG_MTU >= 1280 && AWG_MTU <= 1420 )) \
         || die "AWG_MTU must be auto or a safe MTU between 1280 and 1420."
 fi
+feed_config
+if (( SUB_ACTIVE )); then
+    [[ -s "$SUB_CERT" && -s "$SUB_KEY" ]] || die "Missing trusted subscription certificate or key. Set SUB_CERT and SUB_KEY."
+fi
 migrate_old_layout
 # --import: the state of the old server is validated and put in place here, before any
 # state is read below (a new server then continues as a new node with the same secrets).
@@ -6275,6 +6607,8 @@ if trial_active; then
     info "A Reality trial was running; ending it before the update."
     trial_stop
 fi
+# Drop grants before changing secrets, even if a later installation step fails.
+if [[ "$VT_RECONFIGURE" == 1 && -d "$SUB_GRANTS" ]]; then feed_clear; fi
 load_hy2_state
 load_clients
 if [[ "${VT_RECONFIGURE}" == "1" ]] && (( ${#CL_NAMES[@]} )); then
@@ -6328,6 +6662,13 @@ if [[ "${PANEL_ENABLE}" == 1 ]]; then
     if [[ "${REALITY_ENABLE}" == 1 ]]; then RESERVED+=" ${REALITY_PORT}"; fi
     if [[ "${TT_ENABLE}" == 1 ]]; then RESERVED+=" ${TT_PORT}"; fi
     pick_port PANEL_PORT tcp veiltrium-panel "${PANEL_PORT_GIVEN}" "${RESERVED}"
+fi
+if (( SUB_ACTIVE )); then
+    RESERVED="${SSH_PORTS[*]}"
+    if [[ "$REALITY_ENABLE" == 1 ]]; then RESERVED+=" $REALITY_PORT"; fi
+    if [[ "$TT_ENABLE" == 1 ]]; then RESERVED+=" $TT_PORT"; fi
+    if [[ "$PANEL_ENABLE" == 1 ]]; then RESERVED+=" $PANEL_PORT"; fi
+    pick_port SUB_PORT tcp veiltrium-node 1 "$RESERVED"
 fi
 
 # =============================================================================
@@ -6556,6 +6897,8 @@ if [[ -z "${PUBLIC_IP}" ]]; then
     is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
 fi
 prepare_node
+if (( SUB_ACTIVE )); then feed_check_tls "$NODE_TOOL"; fi
+if (( FEED_MOVE )); then feed_clear; fi
 prepare_awg
 start_ru_routes
 
@@ -7652,6 +7995,102 @@ EOF
 install_timer traffic 1
 info "Traffic per client is counted (read every 5 minutes): bash $0 --traffic"
 
+# ---- Optional public HTTPS endpoint. The web panel remains private. ----------
+install_feeds() {
+    local unit=/etc/systemd/system/veiltrium-feeds.service
+    if (( ! SUB_ACTIVE )); then
+        if [[ -e "$unit" || -f "$SUB_CONFIG" || "$SUB_DOMAIN" == none ]]; then
+            feed_clear
+            systemctl disable --now veiltrium-feeds-refresh.timer veiltrium-feeds.service >/dev/null 2>&1 || true
+            rm -f -- "$SUB_CONFIG" "$SCANNER_DIR/feeds.sha256" "$unit" \
+                /etc/systemd/system/veiltrium-feeds-refresh.{service,timer}
+            systemctl daemon-reload
+        fi
+        return 0
+    fi
+
+    if ! getent passwd "$SUB_GROUP" >/dev/null; then
+        useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$SUB_GROUP"
+    fi
+    uninstall_user_ours "$SUB_GROUP" && [[ "$(id -Gn "$SUB_GROUP")" == "$SUB_GROUP" ]] &&
+        [[ "$(getent group "$SUB_GROUP" | cut -d: -f4)" == "" ]] || die "Expected a dedicated subscription account and group."
+    install -d -m 700 -o root -g root "$SUB_GRANTS"
+    install -d -m 750 -o root -g "$SUB_GROUP" "$SUB_DIR"
+    write_if_changed "$SUB_CONFIG" "$SUB_DOMAIN $SUB_PORT $SUB_CERT $SUB_KEY" $'\n'
+
+    cat > "$TMPD/feeds.service" <<EOF
+# veiltrium: read-only subscription service
+[Unit]
+Description=Veiltrium profile delivery over HTTPS
+After=network.target
+
+[Service]
+User=$SUB_GROUP
+Group=$SUB_GROUP
+LoadCredential=cert:$SUB_CERT
+LoadCredential=key:$SUB_KEY
+ExecStart=$NODE_BIN feed $SUB_DOMAIN $SUB_PORT
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+LimitNOFILE=512
+MemoryMax=192M
+Environment=GOMEMLIMIT=112MiB
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    if ! cmp -s "$TMPD/feeds.service" "$unit"; then
+        install -m 644 "$TMPD/feeds.service" "$unit"
+        systemctl daemon-reload
+    fi
+    feed_refresh_all
+    systemctl enable veiltrium-feeds.service >/dev/null
+    feed_reload_tls
+    cat > "$TMPD/feeds-refresh.service" <<EOF
+# veiltrium: subscriptions
+[Unit]
+Description=Refresh Veiltrium subscriptions and TLS certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=VEILTRIUM_TIMER=1 VEILTRIUM_LOCK_WAIT=10
+ExecStart=/bin/bash $PANEL_LIB/veiltrium.sh --refresh-feeds
+EOF
+    cat > "$TMPD/feeds-refresh.timer" <<'EOF'
+# veiltrium: subscriptions
+[Unit]
+Description=Refresh Veiltrium subscriptions every six hours
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+    install_timer feeds-refresh 1
+    systemctl is-active --quiet veiltrium-feeds-refresh.timer || die "Subscription refresh timer failed."
+    info "Subscriptions enabled at $SUB_DOMAIN:$SUB_PORT. Issue a private link with veiltrium subscribe NAME singbox."
+}
+install_feeds
+
 # =============================================================================
 step 13 "Web panel"
 PANEL_UP=0
@@ -7889,7 +8328,7 @@ info "Report without secrets: ${REPORT_FILE}"
 printf '\n\033[1mServer protection:\033[0m\n'
 info "firewall: open from outside only ${OPEN_PORTS}"
 if [[ "${SCANNER_BLOCK}" == "1" ]]; then
-    info "known scanner networks (Russian state and affiliated) see only SSH; list refreshed weekly"
+    info "known scanner networks are blocked on proxy ports, list refreshed weekly"
 fi
 SSH_NOTE="attempt limits"
 if (( HAVE_PSP == 1 )); then SSH_NOTE+=", PerSourcePenalties"; fi

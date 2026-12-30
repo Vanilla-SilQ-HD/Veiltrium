@@ -461,6 +461,7 @@ import_node() {
     VT_PASS=""
     export_unpack "${imp}/export.tar" "${imp}/tree"
     import_identity_ok "${imp}/tree"
+    if [[ -d "$SUB_GRANTS" ]]; then feed_clear; fi
     import_place "${imp}/tree"
     IMPORTED=1
     IMPORT_OLD_IP="$(sed -n 's/^ip=//p' "${imp}/tree/meta")"

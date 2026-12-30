@@ -22,8 +22,10 @@ import (
 //	::exit <code>   the installer's exit code, always last
 var (
 	helperVerbs = map[string]bool{"status": false, "list-clients": false, "check-russia": false,
+		"subscribe": true, "subscription": true, "unsubscribe": true,
 		"show-client": true, "add-client": true, "remove-client": true, "reset-client": true, "disable-client": true, "enable-client": true,
 		"set-client": true, "audit": false, "standby-status": false, "verify-standby": true}
+	feedArgRE        = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31} (singbox|happ|hiddify|hiddify-awg)$`)
 	standbyReceiptRE = regexp.MustCompile(`^vt-standby-1\|[0-9.]{7,15}\|[0-9]{9,11}\|[0-9a-f]{64}\|[0-9a-f]{64}$`)
 	clientNameRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	stepRE           = regexp.MustCompile(`^[a-z-]{1,32}$`)
@@ -70,6 +72,12 @@ func ValidRequest(verb, arg string) error {
 	}
 	if needsArg != (arg != "") {
 		return errors.New("wrong arguments")
+	}
+	if verb == "subscribe" {
+		if !feedArgRE.MatchString(arg) {
+			return errors.New("invalid client or subscription format")
+		}
+		return nil
 	}
 	if verb == "verify-standby" {
 		if !standbyReceiptRE.MatchString(arg) {

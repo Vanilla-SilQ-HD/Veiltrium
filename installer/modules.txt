@@ -31,6 +31,7 @@ state/audit.sh
 cli/uninstall.sh
 protocols/amneziawg.sh
 profiles/routing.sh
+profiles/subscriptions.sh
 install/firewall.sh
 state/firewall.sh
 cli/help.sh
@@ -51,5 +52,6 @@ install/verify.sh
 install/amneziawg.sh
 install/profiles.sh
 install/timers.sh
+install/subscriptions.sh
 install/panel.sh
 install/finish.sh

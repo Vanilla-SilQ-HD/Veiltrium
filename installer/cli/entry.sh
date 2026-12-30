@@ -61,6 +61,14 @@ while (( $# )); do
         --json) JSON_OUT="${2:-}"; [[ -n "${JSON_OUT}" ]] || die "--json needs a file name"; shift ;;
         --add-client|--remove-client|--show-client|--reset-client|--qr|--set-client|--disable-client|--enable-client)
             MODE="${1#--}"; CLIENT_ARG="${2:-}"; [[ -n "${CLIENT_ARG}" ]] || die "$1 needs a client name"; shift ;;
+        --subscribe|--subscription|--unsubscribe)
+            MODE="${1#--}"; CLIENT_ARG="${2:-}"
+            [[ "$CLIENT_ARG" =~ $CLIENT_RE ]] || die "$1 needs a valid client name"
+            shift; SUB_FORMAT=""
+            if [[ "$MODE" == subscribe ]]; then
+                case "${2:-}" in singbox|happ|hiddify|hiddify-awg) SUB_FORMAT="$2"; shift ;; *) die "Use --subscribe NAME singbox|happ|hiddify|hiddify-awg" ;; esac
+            fi ;;
+        --refresh-feeds) MODE="refresh-feeds" ;;
         --enforce) MODE="enforce" ;;
         --limit)
             [[ -n "${2:-}" ]] || die "--limit needs a size (for example 50G, or none)"
@@ -173,6 +181,7 @@ case "${MODE}" in
         if [[ -n "${NODE_IMPORT_FILE}" ]]; then AUDIT_ACTION="import"; AUDIT_TARGET="${NODE_IMPORT_FILE##*/}"
         else AUDIT_ACTION="install"; fi ;;
     add-client|remove-client|reset-client|set-client|disable-client|enable-client) AUDIT_ACTION="${MODE}"; AUDIT_TARGET="${CLIENT_ARG}" ;;
+    subscribe|unsubscribe) AUDIT_ACTION="$MODE"; AUDIT_TARGET="$CLIENT_ARG" ;;
     enforce) AUDIT_ACTION="enforce" ;;
     export) AUDIT_ACTION="export"; AUDIT_TARGET="${EXPORT_FILE##*/}" ;;
     panel-password|uninstall|traffic-reset|verify-standby) AUDIT_ACTION="${MODE}" ;;

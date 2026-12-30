@@ -9,6 +9,7 @@
 #  Generated from installer/modules.txt by tools/build-installer.py.
 #  New supported nodes try AmneziaWG and offer direct RU profiles. Use
 #  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
+#  Set SUB_DOMAIN only with a trusted TLS certificate to enable subscriptions.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
@@ -17,7 +18,7 @@
 #  One run as root, no questions asked:
 #    1. upgrades the system and enables automatic security updates;
 #    2. hardens SSH WITHOUT disabling password login;
-#    3. sets up an nftables firewall: only SSH and the proxy ports are reachable;
+#    3. opens SSH, proxy ports and an optional subscription port with nftables;
 #    4. enables fail2ban and kernel hardening;
 #    5. installs the proxies as separate users in a systemd sandbox;
 #    6. blocks the proxies from reaching the server itself and private networks;
@@ -64,6 +65,10 @@
 #    bash veiltrium.sh --enforce           apply limits and expiry now (the traffic timer does it every 5 minutes)
 #    bash veiltrium.sh --list-clients      the clients of this node
 #    bash veiltrium.sh --show-client NAME  connection details of a client (main: the first one)
+#    bash veiltrium.sh --subscribe NAME FORMAT  issue or replace a personal subscription (singbox, happ, hiddify, hiddify-awg)
+#    bash veiltrium.sh --subscription NAME  show the personal subscription URL and QR
+#    bash veiltrium.sh --unsubscribe NAME   revoke profile downloads
+#    bash veiltrium.sh --refresh-feeds      refresh routes, TLS and subscriptions
 #    bash veiltrium.sh --qr NAME           terminal QR codes of a client's links (main: the first one)
 #    bash veiltrium.sh --traffic           traffic per client (up/down, last seen); --json - for JSON
 #    bash veiltrium.sh --traffic-reset     set all traffic counters to zero
@@ -239,6 +244,16 @@ AWG_STATS="/run/veiltrium-awg/traffic.json"
 RU_ROUTES="${SCANNER_DIR}/ru-routes.json"
 NODE_BIN="/usr/local/lib/veiltrium/veiltrium-node"
 NODE_TOOL=""
+# Node-local HTTPS service. Never export its authority, TLS key or bearer grants.
+SUB_DOMAIN="${SUB_DOMAIN:-}"
+SUB_PORT="${SUB_PORT:-}"
+SUB_CERT="${SUB_CERT:-}"
+SUB_KEY="${SUB_KEY:-}"
+SUB_CONFIG="${SCANNER_DIR}/feeds.conf"
+SUB_GRANTS="${SCANNER_DIR}/feeds"
+SUB_DIR="/var/lib/veiltrium-feeds"
+SUB_GROUP=veiltrium-feeds
+SUB_ACTIVE=0
 AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
 AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
 RU_READY=0; RU_DATE=""

@@ -94,6 +94,7 @@ fi
 load_ru_routes; [[ "$RU_READY" == 1 ]]
 write_client_files
 base="$TMPD/clients/bob"
+source tests/lib/subscriptions.sh
 MODE=show-client; JSON_OUT="$TMPD/result.json"
 touch "$JSON_OUT"; chmod 644 "$JSON_OUT"
 client_json bob tt://bob | json_emit

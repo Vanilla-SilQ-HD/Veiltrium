@@ -4,7 +4,7 @@ json_emit() {
     local tmp
     if [[ "${JSON_OUT}" == "-" ]]; then
         cat >&8
-    elif [[ "${MODE:-}" == show-client && "${JSON_OUT}" != /dev/null ]]; then
+    elif [[ ( "${MODE:-}" == show-client || "${MODE:-}" == subscribe || "${MODE:-}" == subscription ) && "${JSON_OUT}" != /dev/null ]]; then
         tmp="$(mktemp -- "${JSON_OUT}.XXXXXXXX")" || die "Cannot create a private client document."
         if ! cat > "${tmp}" || ! jq -e 'type == "object"' "${tmp}" >/dev/null || ! mv -fT -- "${tmp}" "${JSON_OUT}"; then
             rm -f -- "${tmp}"

@@ -10,6 +10,9 @@ Settings (environment variables, saved where noted):
   HY2_SNI=name | auto               Hysteria SNI and certificate name (saved)
   HY2_MASQUERADE_URL=url | auto     Hysteria masquerade page (saved)
   TT_SNI=name | auto                TrustTunnel hostname and certificate name (saved)
+  SUB_DOMAIN=feeds.example.org      enable HTTPS subscriptions (none to disable and revoke all)
+  SUB_PORT=9443                     subscription TCP port, 1024-65535
+  SUB_CERT=PATH SUB_KEY=PATH         trusted chain and key (default /etc/letsencrypt/live/$SUB_DOMAIN)
   PANEL_ENABLE=0                    no web panel (it listens on 127.0.0.1 only; SSH tunnel)
   PANEL_PORT=2096                   the panel's port on 127.0.0.1 (saved)
   PANEL_VPN=0                       the panel through the SSH tunnel only (default 1: also through

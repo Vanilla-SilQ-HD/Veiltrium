@@ -95,6 +95,7 @@ EOF
 # $3 = server (default: this node), $4 = link name (default: the node name).
 # A user is written as user:password, as the Hysteria URI scheme defines it.
 hy2_link() {
+    [[ -n "$CERT_SHA" ]] || return 1
     local auth
     auth="$(url_encode "$2")"
     if [[ -n "$1" ]]; then auth="$(url_encode "$1"):${auth}"; fi

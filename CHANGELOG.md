@@ -11,6 +11,12 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## Unreleased
+
+- Added quick Hiddify import and per-device HTTPS subscriptions for sing-box, Happ and Hiddify. The app receives a link or QR. The installer enables public downloads only with a configured domain and trusted TLS credentials.
+- Disabled, deleted and reset clients lose their subscription links. Revoking a link alone does not invalidate imported VPN credentials.
+- Hysteria 2 uses server key verification in sing-box. Generic QR codes and base64 lists no longer carry Hysteria URIs that some clients import without verifying the certificate.
+
 ## [2026-12-30] - 2026-12-30
 
 Panel and node 0.2.2
@@ -303,6 +309,10 @@ blocking and transactional changes with automatic rollback.
 ## Web panel
 
 The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
+
+### [0.3.0] - Unreleased
+- The panel provides quick QR import and subscription creation, replacement and revocation without exposing the token in normal client responses.
+- The node adds a separate HTTPS listener with read-only snapshots, certificate validation and full-tunnel fallback for stale sing-box routes.
 
 ### [0.2.2] - 2026-12-30
 - The node retries a slow or interrupted RIPEstat download once when no verified cache is available. The installer runs the download alongside service setup. An interrupted update leaves the previous list in place.

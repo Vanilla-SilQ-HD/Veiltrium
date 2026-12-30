@@ -80,7 +80,21 @@ clients_change() {
         files+=("${AWG_STATE}" "${AWG_SERVER}")
         if (( AWG_ACTIVE )); then svcs+=$'\n'veiltrium-awg.service; fi
     fi
+    # A reset, deletion or deactivation must never grant the next owner
+    # access by way of an old link. Restore both files on a failed change.
+    local -a revoke=()
+    if [[ -d "$SUB_GRANTS" ]]; then
+        for f in "${regs[@]}"; do
+            k="${f##*/}"; k="${k%.env}"
+            if [[ "$mode" == apply ]] && ! grep -qx 'C_STATE=disabled' "$TMPD/apply/$k.env"; then continue; fi
+            if feed_load "$k"; then
+                files+=("$SUB_GRANTS/$k" "$FEED_FILE")
+                revoke+=("$k")
+            fi
+        done
+    fi
     txn_begin clients "${svcs}" "${files[@]}"
+    for k in "${revoke[@]}"; do feed_drop "$k"; done
     case "${mode}" in
         add|reset) mv -f "${TMPD}/client.env" "${reg}" ;;
         apply) for f in "${staged[@]}"; do mv -f "${TMPD}/apply/${f}" "${CLIENTS_DIR}/${f}"; done ;;
@@ -211,6 +225,7 @@ clients_change() {
         changed+=("${f%.env}")
     done
     write_client_files "${changed[@]}"
+    if [[ "$old_auth" != "$H_AUTH" ]]; then feed_refresh main; fi
     write_probe_profile
     CLIENT_FILES_STALE=0
     # the report keeps its checks; only the client numbers change

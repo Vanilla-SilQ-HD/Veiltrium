@@ -37,6 +37,7 @@ client_json() {
         --rawfile links "${b}.links" --rawfile tt <(printf '%s' "$2") --rawfile tt_sb <(printf '%s' "${3:-}") \
         --rawfile sub_b64 <(printf '%s' "${sub_b64}") --rawfile awg "${config}" --rawfile awg_ru "${direct}" \
         --rawfile ttc "${tt}" --rawfile ttc_ru "${tt_ru}" --slurpfile ips "${ipfile}" \
+        --argjson feed "$(feed_status "$1")" \
         --argjson routing "$(routing_json)" --argjson lim "$(client_limits_json "$1")" \
         --argjson traffic "$(traffic_client_json "$1")" '
         def lines: split("\n") | map(select(length > 0));
@@ -68,6 +69,7 @@ client_json() {
            singbox_profile: ($split // $full[0]),
            traffic: $traffic}
          + (if $split!=null then {singbox_full:$full[0]} else {} end)
+         + (if $feed!=null then {subscription:$feed} else {} end)
          + (if $routing.requested then {routing:$routing} else {} end)
          + (if $awg!="" then {amneziawg:{config:$awg, config_ru:(if $awg_ru!="" then $awg_ru else null end), ip_list:($ips[0] // null)}} else {} end)'
 }
