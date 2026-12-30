@@ -6,6 +6,10 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hoste
     exit 2
 fi
 
+# Replayed persistent APT timers can schedule a reboot in the middle of the
+# suite, even after /run/reboot-required has gone. Keep manual upgrades real.
+sudo systemctl mask --runtime --now apt-daily.timer apt-daily-upgrade.timer
+
 sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
     -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
 printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt

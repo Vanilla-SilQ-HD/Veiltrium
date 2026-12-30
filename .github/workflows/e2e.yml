@@ -138,6 +138,11 @@ jobs:
           set -euo pipefail
           systemctl is-active hysteria-server
           systemctl is-enabled hysteria-server nftables fail2ban
+          # Even with timers isolated on the runner, check the effective VPS policy.
+          policy="$(apt-config dump)"
+          grep -Fx 'APT::Periodic::Unattended-Upgrade "1";' <<< "$policy"
+          grep -Fx 'Unattended-Upgrade::Automatic-Reboot "true";' <<< "$policy"
+          grep -Fx 'Unattended-Upgrade::Automatic-Reboot-Time "01:30";' <<< "$policy"
           sudo ss -Hulpn 'sport = :443' | grep '"hysteria"' >/dev/null
           sudo nft list table inet veiltrium
           sudo sshd -T | grep -x 'passwordauthentication yes' >/dev/null
