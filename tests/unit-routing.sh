@@ -53,10 +53,7 @@ RU_BYPASS=1; RU_ROUTES="$TMPD/routes.json"
 if [[ -n "${VT_TEST_POLICY:-}" ]]; then
     cp "$VT_TEST_POLICY" "$RU_ROUTES"
 else
-    jq -nc --arg date "$(date -u +%F)" '
-        {date:$date, domains:["ru","xn--p1ai","xn--80adxhks"],
-         direct:([range(8192) | "\(40+(. / 2048 | floor)).\((. / 8 | floor)%256).\((.%8)*32).0/20"] +
-                 [range(1;601) | "2a00:\(.)0::/30"])}' > "$RU_ROUTES"
+    routing_fixture "$RU_ROUTES"
 fi
 load_ru_routes; [[ "$RU_READY" == 1 ]]
 write_client_files
@@ -85,10 +82,41 @@ if [[ -n "${VT_TEST_TTC:-}" ]]; then
     done
 fi
 printf 'validated %s bytes of client JSON\n' "$(stat -c %s "$JSON_OUT")"
+# Changing a device must leave every other file alone, including its timestamp.
+# Keep the old file open so a replace cannot reuse its inode.
+exec 6<"$base.txt"
+CL_NAMES+=(alice); CL_STATE+=(active); CL_REASON+=("")
+CL_UUID+=(33333333-3333-3333-3333-333333333333)
+CL_HPASS+=(alicepass); CL_TPASS+=(alicett); CL_CREATED+=(2026-10-21)
+awg_plan; awg_save; load_awg; write_client_files alice
+[[ /proc/self/fd/6 -ef "$base.txt" && -s "$TMPD/clients/alice.awg.ru.conf" ]]
+CL_STATE[1]=disabled; CL_REASON[1]=manual
+awg_plan; awg_save; load_awg; write_client_files alice
+[[ /proc/self/fd/6 -ef "$base.txt" && ! -e "$TMPD/clients/alice.awg.ru.conf" ]]
+CL_STATE[1]=active; CL_REASON[1]=""
+awg_plan; awg_save; load_awg; write_client_files alice
+[[ /proc/self/fd/6 -ef "$base.txt" && -s "$TMPD/clients/alice.awg.ru.conf" ]]
+CL_NAMES=(bob); awg_plan; awg_save; load_awg; write_client_files alice
+[[ /proc/self/fd/6 -ef "$base.txt" && ! -e "$TMPD/clients/alice.txt" && ! -e "$TMPD/clients/alice.awg.ru.conf" ]]
+write_client_files main bob
+[[ ! /proc/self/fd/6 -ef "$base.txt" && -s "$base.awg.ru.conf" ]]
+exec 6<&-
+
+# Reuse a working TrustTunnel link only if its corresponding credentials,
+# address and certificate still match the active client.
+(
+    tt_export_link() { :; }
+    write_client_files bob
+    grep -Fx 'tt://bob' "$base.txt" >/dev/null
+    CL_TPASS[0]=rotated
+    write_client_files bob
+    if grep -F 'tt://bob' "$base.txt" >/dev/null || [[ -e "$base.tt.toml" ]]; then exit 1; fi
+)
+
 jq '.date="2000-01-01"' "$RU_ROUTES" > "$TMPD/old"
 mv "$TMPD/old" "$RU_ROUTES"
 load_ru_routes; [[ "$RU_READY" == 0 ]]
-write_client_files
+write_client_files main
 [[ ! -e "$base.awg.ru.conf" && ! -e "$base.singbox.full.json" && ! -e "$base.tt.ru.toml" && ! -e "$TMPD/ru-ip-list.json" ]]
 client_json bob tt://bob | jq -e '(.routing.ru_direct | not) and .amneziawg.config_ru==null and .singbox_full==null' >/dev/null
 CL_STATE=(disabled); CL_REASON=(manual)

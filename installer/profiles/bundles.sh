@@ -274,42 +274,64 @@ tt_standby_links() {
     return 0
 }
 
-# Rewrites the details of every client (main: ${CLIENT_FILE}; the others in
-# ${CLIENT_FILES_DIR}) and removes the files of clients that no longer exist.
-# TT_URL = the main client's tt:// link ("" = no TrustTunnel).
+# Files for one client. Use only a validated name from the installed registry.
+write_device_files() {
+    local name="$1" f tt="" user="$1"
+    if [[ "$name" == main ]]; then
+        f="${CLIENT_FILE}"; tt="${TT_URL}"; user="${T_USER}"
+    else
+        f="${CLIENT_FILES_DIR}/$name.txt"
+        if ! client_is_disabled "$name" && [[ -n "${TT_URL}" ]]; then
+            tt="$(tt_export_link "$name")"
+            # A link saved before a reset or certificate change is obsolete.
+            if [[ -z "$tt" && -s "${f%.txt}.tt.toml" ]] && tt_profile "$name" 0 | cmp -s - "${f%.txt}.tt.toml"; then
+                tt="$(grep -m1 '^tt://' "$f" 2>/dev/null || true)"
+            fi
+            if [[ -z "$tt" ]]; then warn "TrustTunnel link unavailable for $name. Re-run the installer to retry."; fi
+        fi
+    fi
+    tt_standby_links "$user" "$tt"
+    install -m 600 /dev/null "$f.new"
+    client_details "$name" "$tt" "$f" > "$f.new"
+    mv -f "$f.new" "$f"
+    write_client_bundle "${f%.txt}" "$name" "$tt"
+}
+
+# A full install refreshes all profiles. Client changes affect only named
+# devices and the main Hysteria login on its first switch to userpass.
 write_client_files() {
-    local i f n tt
+    local f n
+    local -A present=()
     install -d -m 700 "${VT_ROOT_DIR}"
-    install -m 600 /dev/null "${CLIENT_FILE}.new"
-    tt_standby_links "${T_USER}" "${TT_URL}"
-    client_details main "${TT_URL}" "${CLIENT_FILE}" > "${CLIENT_FILE}.new"
-    mv -f "${CLIENT_FILE}.new" "${CLIENT_FILE}"
-    write_client_bundle "${CLIENT_FILE%.txt}" main "${TT_URL}"
+    if (( ${#CL_NAMES[@]} )); then install -d -m 700 "${CLIENT_FILES_DIR}"; fi
+    # A missing or expired policy invalidates every direct profile at once.
+    if (( $# && ! RU_READY )) && [[ -e "${CLIENT_FILE%.txt}.singbox.full.json" ]]; then set --; fi
+    if (( $# )); then
+        for n in "$@"; do
+            [[ "$n" =~ ${CLIENT_RE} ]] || die "Invalid device name."
+            if [[ "$n" == main || -n "$(client_index "$n")" ]]; then
+                write_device_files "$n"
+            else
+                rm -f "${CLIENT_FILES_DIR}/$n.txt"
+                remove_bundles "${CLIENT_FILES_DIR}/$n"
+            fi
+        done
+        return 0
+    fi
+    write_device_files main
     if (( RU_READY && AWG_ACTIVE )); then
         profile_file "${VT_ROOT_DIR}/ru-ip-list.json" amnezia_exclusions
     else
         rm -f "${VT_ROOT_DIR}/ru-ip-list.json"
     fi
-    if (( ${#CL_NAMES[@]} )); then install -d -m 700 "${CLIENT_FILES_DIR}"; fi
-    for (( i = 0; i < ${#CL_NAMES[@]}; i++ )); do
-        tt=""
-        f="${CLIENT_FILES_DIR}/${CL_NAMES[i]}.txt"
-        if [[ "${CL_STATE[i]:-}" != "disabled" ]]; then
-            if [[ -n "${TT_URL}" ]]; then
-                tt="$(tt_export_link "${CL_NAMES[i]}")"
-                if [[ -z "${tt}" ]]; then tt="$(grep -m1 '^tt://' "${f}" 2>/dev/null || true)"; fi
-            fi
-            tt_standby_links "${CL_NAMES[i]}" "${tt}"
-        fi
-        install -m 600 /dev/null "${f}.new"
-        client_details "${CL_NAMES[i]}" "${tt}" "${f}" > "${f}.new"
-        mv -f "${f}.new" "${f}"
-        write_client_bundle "${f%.txt}" "${CL_NAMES[i]}" "${tt}"
+    for n in "${CL_NAMES[@]}"; do
+        present[$n]=1
+        write_device_files "$n"
     done
     for f in "${CLIENT_FILES_DIR}"/*.{txt,sub,singbox.json,singbox.full.json,awg.conf,awg.ru.conf,tt.toml,tt.ru.toml}; do
-        [[ -f "${f}" ]] || continue
+        [[ -f "$f" ]] || continue
         n="${f##*/}"; n="${n%%.*}"
-        if [[ "${n}" =~ ${CLIENT_RE} && -z "$(client_index "${n}")" ]]; then rm -f "${f}"; fi
+        if [[ "$n" =~ ${CLIENT_RE} && -z "${present[$n]:-}" ]]; then rm -f "$f"; fi
     done
     return 0
 }

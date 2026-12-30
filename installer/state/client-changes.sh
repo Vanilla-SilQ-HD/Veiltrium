@@ -204,7 +204,13 @@ clients_change() {
         # the endpoint's certificate and hostname did not change: the existing link stays valid
         if [[ -z "${TT_URL}" ]]; then TT_URL="$(grep -m1 '^tt://' "${CLIENT_FILE}" 2>/dev/null || true)"; fi
     fi
-    write_client_files
+    local -a changed=()
+    if [[ "${old_auth}" != "${H_AUTH}" ]]; then changed+=(main); fi
+    for f in "${regs[@]}"; do
+        f="${f##*/}"
+        changed+=("${f%.env}")
+    done
+    write_client_files "${changed[@]}"
     write_probe_profile
     CLIENT_FILES_STALE=0
     # the report keeps its checks; only the client numbers change
