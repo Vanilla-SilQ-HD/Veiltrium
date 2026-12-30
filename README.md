@@ -83,7 +83,7 @@ veiltrium qr anna        # QR codes of the client's links in the terminal
 - [Globalping](https://globalping.io) probes in Russian networks (MTS, Rostelecom and others) check that the server's address answers: at install time, on request, and automatically every 6 hours.
 - TSPU stall detection: the optional router probe reports `stalled` when a tunnel connects but the transfer freezes after 16-20 KB (the cut-off of TSPU, the DPI equipment of Russian providers).
 - Up to three standby addresses for Hysteria, Reality and TrustTunnel. Automatic selection in the sing-box profile covers Hysteria and Reality. AmneziaWG uses one endpoint per profile.
-- Export and import move a node with all its secrets to a new VPS; clients change only the address.
+- An encrypted export carries the keys and client records to a new VPS. Import the updated profiles after a move.
 
 **Clients**
 
@@ -112,7 +112,7 @@ How Veiltrium compares with typical one-click VPN install scripts (generic; no p
 | Admin interface | a public port with a panel | none open: panel on `127.0.0.1`, reached through an SSH tunnel or a separate admin VLESS profile, actions through a root helper with a fixed list of requests |
 | Self-signed TLS | `insecure=true` in the link | certificate pinning in links and sing-box JSON |
 | Reachability from Russia | not checked | RKN list filter, Globalping check at install and every 6 hours, optional probe from a home router |
-| Moving a node | reinstall and re-issue every link | encrypted export and import, only the address changes |
+| Moving a node | reinstall and re-issue every link | encrypted export and import with the same keys |
 | Tests | varies by installer | FAST on each PR, integration on installed nodes and FULL for sensitive changes and releases |
 
 ## Architecture
@@ -191,13 +191,13 @@ The installer writes the short command `/usr/local/bin/veiltrium`, which runs th
 
 Options without a short form: `--reselect-reality`, `--dry-run`, `--trial-reality`, `--trial-minutes`, `--trial-stop`, `--enforce`, `--traffic-reset`, `--import`, `--import-mts`.
 
-**Web panel.** Every node gets a small panel on `127.0.0.1:2096`. Open the tunnel and browse to `http://localhost:2096/`:
+**Web panel.** The panel listens only on `127.0.0.1`. The example uses the default port `2096`. If this port was occupied or set manually, use the SSH command and address in `/root/veiltrium/panel.txt`. Open the tunnel on your computer and browse to `http://localhost:2096/`.
 
 ```bash
 ssh -N -L 2096:127.0.0.1:2096 root@SERVER_IP
 ```
 
-Or without SSH: import the admin VLESS profile from `/root/veiltrium/panel.txt` into a VPN app, connect with it and open `http://SERVER_IP:2096/`.
+If `/root/veiltrium/panel.txt` includes an admin VLESS profile, you can import it into a VPN app. Open the panel address in that file (`http://SERVER_IP:2096/` in this example) only while the admin profile is connected.
 
 The password is printed at the end of the install and kept in `/root/veiltrium/panel.txt`. The details are in the web panel entry of the [reference](#reference) below.
 
@@ -261,7 +261,7 @@ Requires Python 3, `iproute2`, `resolvconf`, [`awg` and `awg-quick`](https://git
 
 ## Moving to a new server and standby servers
 
-If the address of a server gets blocked, move the node with all its secrets: every client keeps working after changing only the server address in its link.
+An encrypted export carries the node keys and client credentials to the new VPS. Download the updated profiles from the new server after import. **Replace the whole AmneziaWG split profile.** Its `AllowedIPs` exclude the server address and the new uplink may require a different MTU. Editing only `Endpoint` can route a connection to the new server into its own tunnel.
 
 ```bash
 bash veiltrium.sh --export /root/node.vt        # old server; asks for a passphrase (12+ characters)
@@ -269,7 +269,7 @@ scp /root/node.vt root@NEW_IP:/root/
 bash veiltrium.sh --import /root/node.vt        # new server; a normal install that starts from the export
 ```
 
-To switch clients automatically instead, deploy the second VPS from an export and set `STANDBY_HOSTS=<its IPv4>` on the first server, then re-run it. Every link and config then also lists the standby server.
+For automatic failover in sing-box, deploy the second VPS from an export. Set `STANDBY_HOSTS=<second VPS IPv4>` on the primary server, run the installer again and import the new JSON. The `auto` group selects Hysteria 2 or VLESS Reality across available servers. AmneziaWG and TrustTunnel CLI profiles contain one server per file. Save a separate profile from the second VPS to switch manually.
 
 <details>
 <summary>Export, import and standby details</summary>
@@ -278,8 +278,8 @@ To switch clients automatically instead, deploy the second VPS from an export an
 - The export includes AmneziaWG keys, addresses and peer states. Import checks them against the registry. The new server refreshes its own RU list.
 - Without a terminal give the passphrase in `VT_EXPORT_PASSPHRASE` / `VT_IMPORT_PASSPHRASE` (the script removes it from its environment at once).
 - The import checks the file name by name (regular files from the fixed list only, sizes, SHA-256 manifest, the exact format of every state file, certificate and key pairs) before it places anything. It runs only on a server with no node, or with the same node (a standby copy being refreshed); a different node is refused.
-- The new server gets a new web panel password and detects its country name again. Ports of the old node are kept unless you set `REALITY_PORT` / `TT_PORT` yourself.
-- `STANDBY_HOSTS` takes up to 3 public IPv4 addresses, comma-separated, saved; `none` clears. The standby servers must be copies of this node using the same ports. Links (hysteria2, vless, tt), sing-box outbounds with a `urltest` group and the AWG Manager server group all list them. Export again after adding or removing clients.
+- A fresh server gets a new panel password and detects the country for its label. The installer keeps the exported protocol ports. Reserve manual `REALITY_PORT`, `TT_PORT` or `AWG_PORT` changes for a move. Keep the ports identical on a standby.
+- `STANDBY_HOSTS` stores up to three comma-separated public IPv4 addresses. Use `none` to clear the list. The client file contains separate Hysteria 2, VLESS and TrustTunnel links. The subscription includes Hysteria 2 and VLESS. Refresh the standby copy after changing clients or keys.
 
 </details>
 
@@ -306,7 +306,7 @@ veiltrium standby-status
 
 Both servers need a script version that supports these commands. The standby must come from the same node export with the shared probe key, and its address must appear in the primary's `STANDBY_HOSTS`. A receipt contains no credentials: HMAC with the shared key authenticates both its snapshot and its fingerprint. It is a statement by a holder of that key, not independent server attestation.
 
-The comparison covers main and added client credentials, restrictions and states, certificates, protocol server names and ports. Local addresses, node labels, panel admin accounts, statistics ports and traffic counters may differ. A match means only **the saved configuration matched at the snapshot time**. It lasts 24 hours; the remote node may change afterwards. It does not verify reachability, the process's applied configuration or tunnel operation. Local changes are detected on the next overview refresh. Invalid signatures, unconfigured addresses, expired or future snapshots are rejected; older receipts cannot replace newer ones.
+The snapshot covers client credentials, status and limits, certificates, protocol server names and ports. For AmneziaWG it also covers keys, tunnel addresses, the configured service state and the peer list. Server addresses, node labels, panel admin accounts, statistics ports, counters, uplinks, MTU and RU routes are local to each host and excluded from the comparison. A match confirms **the saved configuration at the time of the snapshot**. Refresh it after 24 hours. Test reachability and actual tunnel operation separately. Local changes are detected on the next overview refresh. Invalid signatures, unconfigured addresses, expired or future snapshots are rejected. Older receipts cannot replace newer ones.
 
 Disable, revoke, credential reset and restrictions apply only to the local server. Old credentials may keep working on a standby. The panel warns before these changes. Export the primary to a new encrypted archive, copy it to the standby and run `bash veiltrium.sh --import /root/node-backup.enc` there; then generate and verify a new receipt. Exports with changed main-client shared credentials may require a clean target under the existing import identity rules. Reimport device profiles after port or server-name changes.
 
@@ -329,7 +329,7 @@ Optional settings are environment variables written before the command: `VAR=val
 | `REALITY_ENABLE`, `TT_ENABLE` | `1` | `0` turns VLESS Reality or TrustTunnel off |
 | `HY2_PORT` | `443` | Hysteria UDP port; an existing node keeps its port |
 | `REALITY_PORT`, `TT_PORT` | `443`, `8443` | Preferred Reality TCP and TrustTunnel TCP+UDP ports. A new node picks a free fallback for a busy default. A conflict with an explicit or saved port stops installation. |
-| `AWG_ENABLE` | auto | New nodes try AmneziaWG. Upgrades keep the previous state. `1` requires it, `0` disables it. |
+| `AWG_ENABLE` | unset | New nodes with TUN try AmneziaWG. Upgrades keep the previous state. `1` requires a successful installation, `0` disables the service. |
 | `AWG_PORT` | auto | Free UDP port, saved on success. Explicit range 1024–65535. |
 | `AWG_MTU` | `auto` | Smaller of 1380 and uplink MTU minus 128. Manual values 1280–1420 must fit that uplink. |
 | `RU_BYPASS` | `1` on new nodes | `0` uses a full tunnel. Saved per node. |
@@ -354,7 +354,7 @@ Optional settings are environment variables written before the command: `VAR=val
 
 ## Security model
 
-- **Firewall (nftables, own table `inet veiltrium`).** Only SSH and the proxy ports are reachable from outside. SSH is rate-limited. Scanner networks from public lists (refreshed weekly) see only SSH, never the proxy ports. Other tables (for example fail2ban) are left alone.
+- **Firewall (nftables, `inet veiltrium` table).** Only SSH and the enabled protocol ports, including the AmneziaWG UDP port, are reachable from outside. SSH is rate-limited. Networks on the scanner list can reach only SSH. The list refreshes weekly. Other tables, including fail2ban, are preserved.
 - **Egress isolation.** The proxy users cannot connect to server addresses, private ranges or SMTP port 25. An unprivileged user runs the AmneziaWG service. A short privileged step creates the interface. Forwarding is restricted to the configured uplinks and blocks access to the host, other peers and private networks.
 - **SSH.** Hardened (`MaxAuthTries`, `LoginGraceTime`, `MaxStartups`, verbose logging) **without** disabling password or root login. This is by design; brute force is handled by nftables limits, fail2ban and OpenSSH `PerSourcePenalties`.
 - **Updates.** Unattended security upgrades with a nightly reboot window. `needrestart` is told never to restart the proxies, so a library update does not drop clients.
@@ -490,7 +490,7 @@ veiltrium limit anna --limit 50G               # the short command: limit, disab
 <details>
 <summary>Traffic counters</summary>
 
-The installer counts the traffic of every client, per protocol: bytes up (from the client), bytes down (to it) and when it was last seen.
+Veiltrium shows bytes sent (`up`) and received (`down`) per client and protocol, along with the last activity time. The AmneziaWG service updates local counters every two seconds. The collector accounts for service restarts. Direct connections bypass the server and do not count towards a quota.
 
 ```bash
 bash /root/veiltrium.sh --traffic            # a table; --json - for JSON
@@ -519,7 +519,7 @@ ssh -N -L 2096:127.0.0.1:2096 root@SERVER_IP     # keep it open, then browse to 
 - **Two ways in.** The SSH tunnel above, or, by default (`PANEL_VPN=1`), a separate VLESS Reality profile only for the admin: it is in `/root/veiltrium/panel.txt`, not in any client's files. Connect with it in a VPN app and open `http://SERVER_IP:2096/`; the password is still asked. Xray sends that profile's TCP connections to the panel's port (to whatever address) to the panel, from the source address `127.0.0.2`; the firewall lets Xray reach `127.0.0.1:2096` from that address only. So no client profile, no other protocol and nobody on the internet gets to the panel, and no new port is open. The profile works as a normal VPN profile too. Open that address only while the profile is connected: without it the browser goes to the server's address over the open network in plain HTTP, and anyone on the way could answer with a fake page (the SSH tunnel has no such case: `localhost` never leaves the computer). `PANEL_VPN=0` removes the profile (saved); turning it on again gives a new one.
 - **No privileges in the web process.** `veiltrium-panel` (Go, one static binary with the interface embedded) runs as its own user in a systemd sandbox. Every action goes over a unix socket, open only to that user's group, to a root helper that systemd starts per request: this installer in `--helper` mode, which accepts a fixed list of requests (status, list, show, add, remove, reset, set, disable, enable, audit, check-russia) with checked names and runs the same tested code as the command line.
 - Web rules: a session cookie (`HttpOnly`, `SameSite=Strict`), a custom header and same-origin check on every change, only `localhost` and the server's own IP address as host names (no DNS rebinding), a strict Content Security Policy with no external resources. After 5 failed logins every further failure pauses all logins: 1, 2, 4 minutes and so on, up to an hour; the pause stays at an hour; a successful login or a day without failures starts the count again.
-- The binary comes from this repository's releases (`panel-v*`), SHA-256 pinned in the installer like the proxies. `PANEL_ENABLE=0` leaves it out.
+- Each `panel-v*` release for this version contains separate `veiltrium-panel` and `veiltrium-node` programs. The installer verifies each SHA-256 digest. `PANEL_ENABLE=0` disables the web panel. The `veiltrium-node` program can still run AmneziaWG and prepare direct routes.
 - The command line has the same machine interface: `--status`, `--list-clients`, `--show-client NAME`, `--add-client NAME`, `--remove-client NAME`, `--check-russia`, `--diagnose` and `--dry-run` take `--json -`.
 
 </details>
