@@ -117,9 +117,9 @@ TT_SHA256_AMD64="29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca9
 TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae6238"
 
 # Veiltrium web panel: this repository's own release, SHA-256 pinned like the proxies.
-PANEL_VERSION="panel-v0.2.0"
-PANEL_SHA256_AMD64="e7a08e9ef15a0caafb866fb99541cd2079353d2c0b966c788acc5de32fc315db"
-PANEL_SHA256_ARM64="0d4de4ddf3aa7dffff36786a00e511760f015a68aa632a179f43bfb4f7c531d2"
+PANEL_VERSION="panel-v0.2.1"
+PANEL_SHA256_AMD64="13d90510c8a832680339ab7781e70a590845496e7467c56671b9f14c0ac3c1ab"
+PANEL_SHA256_ARM64="578e95f8da1c9966f778aedf39a2889318249f175b4e3e92d2fccfbeb87278ff"
 
 # The node helper is independent of the optional panel. Both are published by
 # the same component release and checked before first execution.
