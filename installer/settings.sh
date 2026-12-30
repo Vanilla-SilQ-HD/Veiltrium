@@ -105,7 +105,7 @@ fi
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-12-30"
+SCRIPT_VERSION="2026-12-30.1"
 
 # ---- Pinned versions (change only together with the checksums) -------------
 HY2_VERSION="v2.14.0"
@@ -122,15 +122,15 @@ TT_SHA256_AMD64="29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca9
 TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae6238"
 
 # Veiltrium web panel: this repository's own release, SHA-256 pinned like the proxies.
-PANEL_VERSION="panel-v0.2.2"
-PANEL_SHA256_AMD64="ed510af60fa8fa2e8f6dcffccb57bb139cb11632dbb3ab3e4cd82fcbc28b0b73"
-PANEL_SHA256_ARM64="7aa8b5b44fda7d442eaec1bb4e06a54b578a1b5f5d63bf9b79819203194af998"
+PANEL_VERSION="panel-v0.3.0"
+PANEL_SHA256_AMD64="0208f70fc477c92cbe154cedaa87acfbd8eaa57ef6fc742ddc334350d9d3e213"
+PANEL_SHA256_ARM64="d74ec56f09eaa102d17d283564eefbea1bf317c738dd75b12d714d5254d2b1ba"
 
 # The node helper is independent of the optional panel. Both are published by
 # the same component release and checked before first execution.
 AWG_VERSION="v3.1.20261221"
-NODE_SHA256_AMD64="b8865c904c0d3136521118e7656d69e03e60e59165aa2f3f2dd8991fadd489f4"
-NODE_SHA256_ARM64="13e980f7a863768a8db8a82bb8f0c8e096a7f919cbde5f6840aaac931d17e7b3"
+NODE_SHA256_AMD64="233f11b8aa55cc94748d6bfd2e125d8baf5f819d9e15dc97b88ae1d110f4ff3c"
+NODE_SHA256_ARM64="0689867330905fb1ee6829d0b368ede0077aca0f4fb91b7bff395457e320a91d"
 NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
 AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
 AWG_PORT="${AWG_PORT:-}"                         # automatic UDP port, kept across upgrades

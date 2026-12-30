@@ -11,11 +11,15 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
-## Unreleased
+## [2026-12-30.1] - 2026-12-30
+
+Panel and node 0.3.0
 
 - Added quick Hiddify import and per-device HTTPS subscriptions for sing-box, Happ and Hiddify. The app receives a link or QR. The installer enables public downloads only with a configured domain and trusted TLS credentials.
 - Disabled, deleted and reset clients lose their subscription links. Revoking a link alone does not invalidate imported VPN credentials.
 - Hysteria 2 uses server key verification in sing-box. Generic QR codes and base64 lists no longer carry Hysteria URIs that some clients import without verifying the certificate.
+- In Hiddify, select Russia once and enable its regional direct rule. With direct routing enabled, sing-box and Happ subscriptions include the routing policy. Direct destinations see your real IP.
+- Updated the web panel and browser test dependencies. Fixed version checks for multiple installer releases on the same day.
 
 ## [2026-12-30] - 2026-12-30
 
@@ -310,7 +314,7 @@ blocking and transactional changes with automatic rollback.
 
 The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
 
-### [0.3.0] - Unreleased
+### [0.3.0] - 2026-12-30
 - The panel provides quick QR import and subscription creation, replacement and revocation without exposing the token in normal client responses.
 - The node adds a separate HTTPS listener with read-only snapshots, certificate validation and full-tunnel fallback for stale sing-box routes.
 
@@ -371,6 +375,7 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 - First release: Overview and Clients (links, QR codes, AWG Manager JSON, add, revoke), loopback
   only with password login.
 
+[2026-12-30.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30...v2026.12.30.1
 [2026-11-26]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.25...v2026.11.26
 [2026-11-25]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.11...v2026.11.25
 [2026-11-11]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.30.1...v2026.11.11
@@ -387,6 +392,7 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 [2026-10-13.3]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13.1...v2026.10.13.3
 [2026-10-13.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13...v2026.10.13.1
 [2026-10-13]: https://github.com/Vanilla-SilQ-HD/Veiltrium/tree/v2026.10.13
+[0.3.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.2...panel-v0.3.0
 [0.2.2]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.1...panel-v0.2.2
 [0.2.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.0...panel-v0.2.1
 [0.2.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.10...panel-v0.2.0
