@@ -122,7 +122,7 @@ for list in 203.0.113.5 203.0.113.5,198.51.100.9; do
         check "$(jq -r '.hysteria2.standby_outbounds[-1] | .type + " " + .tag' "${js}")" "urltest Veiltrium-auto-hy2" "[${n}] ${c}: hysteria2 urltest tag"
         check "$(jq -r '.hysteria2.standby_outbounds[-1].outbounds | length' "${js}")" $(( n + 1 )) "[${n}] ${c}: urltest covers main + standby"
         check "$(jq -r '.hysteria2.standby_outbounds[-1] | .url + " " + .interval + " " + (.tolerance | tostring)' "${js}")" \
-            "https://www.gstatic.com/generate_204 3m 50" "[${n}] ${c}: urltest url, interval, tolerance"
+            "https://www.gstatic.com/generate_204 1m 50" "[${n}] ${c}: urltest url, interval, tolerance"
         check "$(jq -r '[.hysteria2.standby_outbounds[] | select(.type == "hysteria2") | .server] | join(",")' "${js}")" "${list}" "[${n}] ${c}: standby servers in the outbounds"
         check "$(jq -r '.hysteria2.awg_group | length' "${js}")" $(( n + 1 )) "[${n}] ${c}: awg group = main + standby"
         check "$(jq -r '.hysteria2.awg_group[1].tag + " " + .hysteria2.awg_group[1].server' "${js}")" "Veiltrium-standby1 203.0.113.5" "[${n}] ${c}: awg standby entry"
@@ -131,6 +131,7 @@ for list in 203.0.113.5 203.0.113.5,198.51.100.9; do
         check "$(jq -r '.hysteria2.standby_links | length' "${js}")" "${n}" "[${n}] ${c}: hysteria2 standby links"
         [[ "$(jq -r '.hysteria2.standby_links[0]' "${js}")" == hysteria2://*@203.0.113.5:443/*"#Veiltrium-XX-standby1" ]]
         check $? 0 "[${n}] ${c}: hysteria2 standby link has the host and a suffixed name"
+        check "$(jq -r '.vless.standby_outbounds[-1].interval' "${js}")" 1m "[${n}] ${c}: Reality failover interval"
         check "$(jq -r '.vless.standby_outbounds | length' "${js}")" $(( n + 1 )) "[${n}] ${c}: vless outbounds + urltest"
         check "$(jq -r '.vless.standby_outbounds[0].tls.utls.fingerprint' "${js}")" chrome "[${n}] ${c}: standby vless keeps fp=chrome"
         check "$(jq -r '.vless.standby_outbounds[-1].outbounds | join(",")' "${js}" | cut -d, -f1-2)" "reality,reality-standby1" "[${n}] ${c}: vless urltest members"

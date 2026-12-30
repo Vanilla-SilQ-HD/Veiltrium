@@ -29,6 +29,7 @@ XRAY_DIR="${T}/etc/xray"; XRAY_STATE="${XRAY_DIR}/reality.env"
 TT_DIR="${T}/etc/trusttunnel"; TT_STATE="${TT_DIR}/node.env"
 SCANNER_DIR="${T}/etc/veiltrium"; CLIENTS_DIR="${SCANNER_DIR}/clients"; NODE_ENV="${SCANNER_DIR}/node.env"
 STATE_DIR="${T}/var/veiltrium"; TRAFFIC_FILE="${STATE_DIR}/traffic.json"; TRAFFIC_LOCK="${T}/traffic.lock"
+AWG_STATS="${T}/awg.json"
 install -d -m 700 "${HY2_DIR}" "${XRAY_DIR}" "${TT_DIR}" "${SCANNER_DIR}" "${CLIENTS_DIR}" "${STATE_DIR}"
 
 # ---- configs -----------------------------------------------------------------------------
@@ -284,6 +285,24 @@ JSON_OUT=""
 out="$(TRAFFIC_LOCK="${TRAFFIC_LOCK}" traffic_show 2>&1)"
 check "$(grep -c '^  main ' <<<"${out}")" 1 "--traffic prints a row for main"
 check "$(grep -c 'Counters: Hysteria on, VLESS Reality on, TrustTunnel on' <<<"${out}")" 1 "--traffic says which counters run"
+
+# AmneziaWG publishes snapshots. Arrival order or a service restart must
+# never charge lifetime totals twice. The public document has no raw stats.
+echo '{}' > "${STUB}/hy.json"
+echo '{"instance":"a","clients":{"anna":{"up":31,"down":44},"unknown":{"up":300,"down":300}}}' > "${AWG_STATS}"
+traffic_collect
+traffic_collect
+check "$(q '.clients.anna.by_protocol.amneziawg | [.up,.down] | @csv')" "31,44" "AmneziaWG counters are deltas"
+check "$(q '.clients | has("unknown")')" false "unknown AmneziaWG peer ignored"
+echo '{"instance":"b","clients":{"anna":{"up":110,"down":120}}}' > "${AWG_STATS}"
+traffic_collect
+check "$(q '.clients.anna.by_protocol.amneziawg | [.up,.down] | @csv')" "141,164" "higher totals after restart count from zero"
+traffic_reset
+traffic_collect
+check "$(q '.clients.anna.up // 0')" 0 "traffic reset preserves the baseline"
+check "$(traffic_doc | jq -r 'has("awg_raw") or has("awg_instance")')" false "no internal AmneziaWG counters in API"
+traffic_forget anna
+check "$(q '.awg_raw | has("anna")')" false "removal drops AmneziaWG baseline"
 
 echo
 if (( FAIL == 0 )); then echo "traffic unit tests: all passed"; else echo "traffic unit tests: FAILED"; fi

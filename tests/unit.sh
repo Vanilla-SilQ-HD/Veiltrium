@@ -194,7 +194,7 @@ check "${FW_CALLS}" " reality_on=1 checkpoint" "TrustTunnel rollback: Reality st
 FW_TXN=0; REALITY_PORT=8444; FW_CALLS=""; firewall_restore_reality
 check "${REALITY_PORT}/${FW_CALLS}" "8444/" "firewall rollback is a no-op outside an install transaction"
 unset -f apply_firewall firewall_checkpoint
-check "$(grep -c '^Before=nftables.service hysteria-server.service xray.service trusttunnel.service$' veiltrium.sh)" 1 "boot recovery restores firewall before proxies and nftables start"
+check "$(grep -c '^Before=nftables.service hysteria-server.service xray.service trusttunnel.service veiltrium-awg.service$' veiltrium.sh)" 1 "boot recovery restores firewall before proxies and nftables start"
 
 # ---- added clients: config texts, order, links ----------------------------------
 CLIENTS_DIR="${TMPD}/clients"; mkdir -p "${CLIENTS_DIR}"

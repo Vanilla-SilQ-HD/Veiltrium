@@ -6,6 +6,7 @@
   import { flash } from './toast.svelte.js';
   import StateBadge from './StateBadge.svelte';
   import LimitUsage from './LimitUsage.svelte';
+  import { downloadText } from './setup.js';
   import DeviceSetup from './DeviceSetup.svelte';
   import { bytes, bytesDec, ago, dateText } from './format.js';
 
@@ -20,25 +21,25 @@
     if (kind === 'hy2') return s.replace(/^(hysteria2:\/\/)[^@]+@/, (_, p) => p + (c.hysteria2.auth.includes(':') ? c.hysteria2.auth.split(':')[0] + ':' : '') + dots + '@');
     if (kind === 'vless') return s.replace(/^(vless:\/\/)[^@]+@/, `$1${dots}@`).replace(/(pbk=)[^&]+/, `$1${dots}`).replace(/(sid=)[^&]+/, `$1${dots}`);
     if (kind === 'tt') return 'tt://?' + dots;
-    if (kind === 'awg') return s.replace(/("password": ")[^"]+"/, `$1${dots}"`);
-    return s;
+    return dots;
   }
 
-  let awg = $derived(JSON.stringify(c.hysteria2.awg_group, null, 2));
+  let awg = $derived(JSON.stringify(c.hysteria2?.awg_group, null, 2));
   let links = $derived([
-    { kind: 'hy2', title: t('cl.hy2'), hint: t('cl.hy2Hint'), value: c.hysteria2.link },
+    { kind: 'hy2', title: t('cl.hy2'), hint: t('cl.hy2Hint'), value: c.hysteria2?.link },
     c.vless && { kind: 'vless', title: t('cl.vless'), hint: t('cl.vlessHint'), value: c.vless.link },
     c.trusttunnel && { kind: 'tt', title: t('cl.tt'), hint: t('cl.ttHint'), value: c.trusttunnel.link },
+    c.amneziawg?.config && { kind: 'amneziawg', title: 'AmneziaWG 3.1', hint: t('setup.full'), value: c.amneziawg.config, multiline: true },
     { kind: 'awg', title: t('cl.awg'), hint: t('cl.awgHint'), value: awg, multiline: true },
   ].filter(Boolean));
   // the same accounts on the standby servers (when any are set)
   let standby = $derived([
-    ...(c.hysteria2.standby_links ?? []).map((v, i) => ({ kind: 'hy2', n: i + 1, title: t('cl.standbyLink', { title: t('cl.hy2'), n: i + 1 }), value: v })),
+    ...(c.hysteria2?.standby_links ?? []).map((v, i) => ({ kind: 'hy2', n: i + 1, title: t('cl.standbyLink', { title: t('cl.hy2'), n: i + 1 }), value: v })),
     ...(c.vless?.standby_links ?? []).map((v, i) => ({ kind: 'vless', n: i + 1, title: t('cl.standbyLink', { title: t('cl.vless'), n: i + 1 }), value: v })),
     ...(c.trusttunnel?.standby_links ?? []).map((v, i) => ({ kind: 'tt', n: i + 1, title: t('cl.standbyLink', { title: t('cl.tt'), n: i + 1 }), value: v })),
   ].map((l) => ({ ...l, id: l.kind + '-s' + l.n })));
   let qrTabs = $derived([...links.filter((l) => l.kind !== 'awg'), ...standby]);
-  const tabName = (l) => (l.kind === 'hy2' ? 'HY2' : l.kind === 'vless' ? 'VLESS' : 'TT') + (l.n ? ' S' + l.n : '');
+  const tabName = (l) => (l.kind === 'hy2' ? 'HY2' : l.kind === 'vless' ? 'VLESS' : l.kind === 'amneziawg' ? 'AWG' : 'TT') + (l.n ? ' S' + l.n : '');
   const tabId = (l) => l.id ?? l.kind;
   let traffic = $derived(c.traffic);
   let qrLink = $derived(qrTabs.find((l) => tabId(l) === qrKind) ?? qrTabs[0]);
@@ -46,10 +47,7 @@
   let profileText = $derived(c.singbox_profile ? JSON.stringify(c.singbox_profile, null, 2) : '');
   function downloadProfile() {
     const file = `${c.node_name}-${c.name}.singbox.json`;
-    const url = URL.createObjectURL(new Blob([profileText], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: file });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadText(file, profileText);
     flash(t('cl.downloaded', { file }));
   }
   let profileManual = $state(false);
@@ -80,10 +78,7 @@
     lines.push('sing-box outbound (Hysteria 2):', JSON.stringify(c.hysteria2.outbound, null, 2), '');
     if (c.vless) lines.push('sing-box outbound (VLESS Reality):', JSON.stringify(c.vless.outbound, null, 2), '');
     const file = `${c.node_name}-${c.name}.txt`;
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: file });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadText(file, lines.join('\n'));
     flash(t('cl.downloaded', { file }));
   }
 </script>
@@ -95,12 +90,14 @@
       <span class="text-xs text-muted">{c.main ? t('cl.first') : t('cl.added', { date: c.created ?? '' })} · {t('cl.shownAs', { label: c.node_name })}</span>
     </div>
     <div class="flex flex-wrap gap-2">
-      <button type="button" onclick={() => (reveal = !reveal)} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
-        <Icon name="eye" size={16} /><span>{reveal ? t('cl.hideSecrets') : t('cl.showSecrets')}</span>
-      </button>
-      <button type="button" onclick={download} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
-        <Icon name="download" size={16} /><span>{t('cl.download')}</span>
-      </button>
+      {#if c.state !== 'disabled'}
+        <button type="button" onclick={() => (reveal = !reveal)} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
+          <Icon name="eye" size={16} /><span>{reveal ? t('cl.hideSecrets') : t('cl.showSecrets')}</span>
+        </button>
+        <button type="button" onclick={download} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
+          <Icon name="download" size={16} /><span>{t('cl.download')}</span>
+        </button>
+      {/if}
       {#if !c.main}
         <button type="button" onclick={onLimits} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
           <Icon name="gauge" size={16} /><span>{t('lim.edit')}</span>
@@ -159,17 +156,18 @@
     {#if traffic}
       <span>{t('cl.down', { n: bytes(traffic.down) })} · {t('cl.up', { n: bytes(traffic.up) })} · {t('cl.lastSeen', { when: ago(traffic.last_seen) })}</span>
       {#if traffic.by_protocol && Object.keys(traffic.by_protocol).length}
-        <span class="text-xs text-muted">{t('cl.byProtocol', { hy: proto('hysteria2'), vl: proto('vless'), tt: proto('trusttunnel') })}</span>
+        <span class="text-xs text-muted">{t('cl.byProtocol', { hy: proto('hysteria2'), vl: proto('vless'), tt: proto('trusttunnel') })}{#if c.amneziawg || traffic.by_protocol.amneziawg} · AmneziaWG {proto('amneziawg')}{/if}</span>
       {/if}
     {:else}
       <span class="text-muted">{t('cl.notCounted')}</span>
     {/if}
   </div>
 
-  {#key c.name + c.hysteria2.link + (c.vless?.link ?? '') + c.state}
+  {#key c.name + c.hysteria2?.link + (c.vless?.link ?? '') + c.state}
     <DeviceSetup {c} bind:reveal />
   {/key}
 
+  {#if c.state !== 'disabled' && c.hysteria2}
   <details>
     <summary class="cursor-pointer py-2 text-sm font-medium text-accent">{t('setup.advanced')}</summary>
   <div class="flex flex-wrap gap-5">
@@ -182,7 +180,7 @@
           {t('cl.showSecrets')}
         </button>
       {/if}
-      <div class="flex gap-1" role="group" aria-label={t('cl.qr', { kind: '' })}>
+      <div class="flex max-w-full flex-wrap gap-1" role="group" aria-label={t('cl.qr', { kind: '' })}>
         {#each qrTabs as l (tabId(l))}
           <button type="button" onclick={() => (qrKind = tabId(l))} aria-pressed={tabId(qrLink) === tabId(l)}
             class="h-8 rounded-md border px-2.5 text-xs {tabId(qrLink) === tabId(l) ? 'border-line bg-surface2 text-fg' : 'border-transparent text-muted'}">
@@ -238,6 +236,9 @@
             </label>
           {/if}
           <span class="text-xs text-muted">{t('cl.imp.profileHint')}</span>
+          {#if c.routing?.ru_direct}
+            <span class="text-xs text-warn">{t('setup.exposure', { date: c.routing.date })}</span>
+          {/if}
         </div>
       {/if}
       <div class="flex flex-col gap-1">
@@ -252,4 +253,5 @@
   </div>
   <span class="text-xs text-muted">{t('cl.awgNote')}</span>
   </details>
+  {/if}
 </section>

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { health, fresh } from '../src/lib/health.js';
-import { setupChoices, setupPayload } from '../src/lib/setup.js';
+import { setupChoices, setupPayload, canSplit, profileName } from '../src/lib/setup.js';
 
 const now = Date.parse('2026-10-30T12:00:00Z');
 const iso = (age = 0) => new Date(now - age).toISOString();
@@ -47,4 +47,34 @@ test('wizard offers only available formats and treats disabled clients as unavai
   assert.deepEqual(JSON.parse(setupPayload('singbox', c)), c.singbox_profile);
   assert.deepEqual(setupChoices('ios', { ...c, state: 'disabled' }), []);
   assert.deepEqual(setupChoices('windows', { ...c, vless: null }), ['singbox', 'hy2']);
+});
+
+test('AWG Manager is a router group, AmneziaWG is an independent VPN with two routing modes', () => {
+  const c = { name: 'long-account-name', node_name: 'Veiltrium', state: 'active', routing: { ru_direct: true },
+    hysteria2: { awg_group: [{ type: 'hysteria2' }] }, vless: { link: 'vless://test' },
+    singbox_profile: { split: true }, singbox_full: { split: false },
+    trusttunnel: { link: 'tt://test', config: 'toml', config_ru: 'split-toml' },
+    amneziawg: { config: 'full', config_ru: 'direct' } };
+  assert.deepEqual(setupChoices('router', c), ['vless', 'awg', 'tt']);
+  assert.deepEqual(setupChoices('linux', c), ['singbox', 'vless', 'amneziawg', 'ttcli']);
+  assert.deepEqual(setupChoices('android', c), ['singbox', 'vless', 'amneziawg']);
+  assert.equal(setupPayload('amneziawg', c), 'direct');
+  assert.equal(setupPayload('amneziawg', c, false), 'full');
+  assert.equal(setupPayload('ttcli', c), 'split-toml');
+  assert.equal(setupPayload('ttcli', c, false), 'toml');
+  assert.equal(JSON.parse(setupPayload('singbox', c, false)).split, false);
+  assert.ok(!canSplit('vless', c));
+  assert.ok(!canSplit('amneziawg', { ...c, amneziawg: { config: 'full' } }));
+  assert.equal(profileName('amneziawg', c, true), 'awg-long-acc-ru.conf');
+  assert.equal(profileName('amneziawg', c, false), 'awg-long-accoun.conf');
+  assert.equal(setupPayload('amneziawg', { ...c, state: 'disabled' }), '');
+});
+
+test('AmneziaWG readiness affects service counts independently of home evidence', () => {
+  const st = { amneziawg: { ready: true }, services: { 'veiltrium-awg': 'active' }, protection: { firewall: true } };
+  assert.equal(health(st).total, 1);
+  assert.equal(health(st).active, 1);
+  assert.equal(health(st).home, 'unconfirmed');
+  st.amneziawg.ready = false;
+  assert.equal(health(st).title, 'servicesDown');
 });

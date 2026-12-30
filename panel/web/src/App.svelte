@@ -52,12 +52,12 @@
   <Login onSignedIn={check} />
 {:else if signedIn}
   <div class="flex min-h-screen flex-col">
-    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-6 py-3.5">
-      <div class="flex flex-wrap items-center gap-3">
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3 sm:px-6">
+      <div class="flex min-w-0 flex-wrap items-center gap-3">
         <Logo />
         <span class="text-base font-semibold">{t('app.name')}</span>
         {#if node}
-          <span class="inline-flex items-center gap-2 rounded-full border border-line bg-surface2 px-2.5 py-1 text-xs">
+          <span class="inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl break-all border border-line bg-surface2 px-2.5 py-1 text-xs">
             <span class="h-[7px] w-[7px] rounded-full bg-ok"></span>
             <span>{node.node_name}</span>
             <span class="font-mono text-muted">{node.server}</span>
@@ -75,20 +75,19 @@
       </div>
     </header>
 
-    <div class="flex flex-1 flex-wrap items-stretch">
-      <nav aria-label={t('nav.sections')} class="flex max-w-full flex-[1_1_200px] flex-col gap-1 border-line px-4 py-5 sm:max-w-60 sm:border-r">
+    <div class="flex flex-1 flex-col items-stretch md:flex-row">
+      <nav aria-label={t('nav.sections')} class="flex flex-wrap gap-1 border-b border-line px-4 py-2 md:w-52 md:flex-col md:border-r md:border-b-0 md:py-5">
         {#each navItems as n (n.id)}
           <button type="button" onclick={() => (page = n.id)} aria-current={page === n.id ? 'page' : undefined}
-            class="flex h-11 items-center gap-2.5 rounded-lg px-3 text-left font-medium {page === n.id ? 'bg-surface2 text-fg' : 'text-muted'}">
+            class="flex h-11 grow items-center gap-2 rounded-lg px-3 text-left font-medium md:grow-0 {page === n.id ? 'bg-surface2 text-fg' : 'text-muted'}">
             <Icon name={n.icon} /><span class="flex-1">{t(n.label)}</span>
             {#if n.id === 'clients' && node}
               <span class="rounded-full bg-surface2 px-2 text-xs text-muted">{node.clients.length}</span>
             {/if}
           </button>
         {/each}
-        <p class="mt-4 rounded-lg border border-dashed border-line p-3 text-xs text-muted">{t('nav.later')}</p>
       </nav>
-      <main class="flex min-w-0 flex-[999_1_560px] flex-col gap-6 px-8 py-7">
+      <main class="flex min-w-0 flex-1 flex-col gap-6 px-4 py-4 sm:px-6 lg:px-8 lg:py-7">
         {#if page === 'overview'}
           <Overview onAuthLost={lost} onClients={() => (page = 'clients')} />
         {:else}

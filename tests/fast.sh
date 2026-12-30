@@ -19,6 +19,7 @@ run() {
     fi
 }
 
+if have python3; then run python3 tools/build-installer.py --check; fi
 for f in veiltrium.sh tests/*.sh; do run bash -n "${f}"; done
 if have shellcheck && [[ "${SKIP_SHELLCHECK:-0}" != 1 ]]; then
     run shellcheck -S warning veiltrium.sh
@@ -50,12 +51,22 @@ hmac_router() {
 }
 if have busybox && have openssl; then run hmac_router; fi
 
+if have go; then
+    node_check() { (cd node && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 -mod=readonly ./...); }
+    run node_check
+else
+    SKIPPED+=("AmneziaWG node (needs go)")
+fi
+
 # the web panel: Go tests and a full build (web interface embedded), when the tools exist
 if have go && have npm; then
     panel_check() {
         local tmp
         tmp="$(mktemp -d)"
-        bash panel/build.sh "${tmp}/veiltrium-panel" amd64 dev >/dev/null             && (cd panel && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)             && node panel/web/scripts/check-locales.mjs             && test "$("${tmp}/veiltrium-panel" version)" = dev
+        bash panel/build.sh "${tmp}/veiltrium-panel" amd64 dev >/dev/null \
+            && (cd panel && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...) \
+            && node panel/web/scripts/check-locales.mjs \
+            && test "$("${tmp}/veiltrium-panel" version)" = dev
         local rc=$?
         rm -rf "${tmp}"
         return "${rc}"
@@ -78,6 +89,7 @@ if have jq && have openssl; then
     run bash tests/unit-traffic.sh
     run bash tests/unit-limits.sh
     run bash tests/unit-bundle.sh
+    if have go; then run bash tests/unit-routing.sh; fi
 else
     SKIPPED+=("unit tests (need jq and openssl)")
 fi

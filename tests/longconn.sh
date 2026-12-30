@@ -4,7 +4,7 @@
 #   bash tests/longconn.sh start    starts them (needs tests/sites-setup.sh and /tmp/ttc)
 #   bash tests/longconn.sh running  fails unless all of them are still going
 #   bash tests/longconn.sh finish   waits for them; each must have downloaded the whole file
-set -euxo pipefail
+set -euo pipefail
 W=/tmp/lc
 URL=http://11.22.33.44/big          # 30 MB at 150 KB/s from nginx in the sitesa namespace
 SIZE=31457280
@@ -24,7 +24,7 @@ start() {
     sni="$(sudo awk -F= '$1=="R_SITE"{print $2}' /usr/local/etc/xray/reality.env)"
     cat > "$W/x.json" <<EOF
 {"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":18302,"protocol":"socks"}],
- "outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.1","port":443,
+ "outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.1","port":${VT_TEST_REALITY_PORT:-443},
    "users":[{"id":"$u","encryption":"none","flow":"xtls-rprx-vision"}]}]},
    "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"$sni",
    "fingerprint":"chrome","publicKey":"$pub","shortId":"$sid"}}}]}

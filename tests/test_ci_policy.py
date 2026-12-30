@@ -15,7 +15,8 @@ class Routing(unittest.TestCase):
         self.assertEqual(plan(["README.ru.md", "panel/web/src/lib/Overview.svelte", "tests/browser/setup.spec.mjs"])['profile'], "fast")
 
     def test_backend_and_client_checks_need_integration(self):
-        for path in ("panel/server.go", "panel/helper.go", "tests/panel-ci.sh", "tests/features-ci.sh"):
+        for path in ("tools/awg-linux.py", "panel/server.go", "panel/helper.go", "tests/panel-ci.sh", "tests/features-ci.sh",
+                     "tests/amneziawg-ci.sh", "tests/amneziawg-netns.sh", "tests/singbox-netns.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan([path])['profile'], "integration")
 
@@ -26,7 +27,7 @@ class Routing(unittest.TestCase):
     def test_installer_and_full_only_files_require_full(self):
         for path in ("veiltrium.sh", "tools/keenetic-vpn-probe.sh", ".github/workflows/panel-release.yml",
                      ".github/workflows/installer-release.yml", "tests/reselect-ci.sh", "tests/probe-ci.sh",
-                     "tests/longconn.sh", "tests/sites-setup.sh"):
+                     "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan(["README.md", path])['profile'], "full")
 
@@ -36,11 +37,16 @@ class Routing(unittest.TestCase):
         self.assertTrue(selected['full_required'])
         self.assertEqual(plan(["veiltrium.sh"], draft=False)['profile'], "full")
 
+    def test_installer_modules_and_builder_require_full(self):
+        for path in ("node/main.go", "node/go.mod", "installer/modules.txt", "installer/state/node.sh", "installer/README.md",
+                     "tools/build-installer.py"):
+            self.assertEqual(plan([path])["profile"], "full")
+
     def test_unknown_code_is_conservative(self):
         self.assertEqual(plan(["tools/new-installer.sh"])['profile'], "full")
 
     def test_unit_tests_do_not_launch_system_suites(self):
-        self.assertEqual(plan(["tests/unit-cli.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
+        self.assertEqual(plan(["tests/unit-cli.sh", "tests/lib/awg-fixture.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
 
     def test_empty_diff_needs_no_system_install(self):
         self.assertEqual(plan([])['profile'], "fast")
@@ -124,10 +130,26 @@ class DiffHandling(unittest.TestCase):
         Path("veiltrium.sh").write_text(self.fields.replace("2026-10-30", "2026-11-01"))
         self.assertTrue(release_metadata_changed(base, self.commit()))
 
+    def test_node_code_requires_full_and_a_new_node_pin_uses_the_component_release(self):
+        self.assertEqual(plan(["node/serve.go"])["profile"], "full")
+        base = self.release_fixture()
+        Path("veiltrium.sh").write_text(self.fields + 'NODE_SHA256_AMD64="123"\n')
+        self.assertTrue(release_metadata_changed(base, self.commit()))
+
     def test_changed_pin_switches_full_to_published_panel(self):
         base = self.release_fixture()
         Path("veiltrium.sh").write_text(self.fields.replace('AMD64="aaa"', 'AMD64="ccc"'))
         self.assertTrue(release_metadata_changed(base, self.commit()))
+
+    def test_node_version_and_checksums_are_release_metadata(self):
+        self.release_fixture()
+        fields = self.fields + 'AWG_VERSION="v3.1"\nNODE_SHA256_AMD64="xxx"\nNODE_SHA256_ARM64="yyy"\n'
+        Path("veiltrium.sh").write_text(fields)
+        base = self.commit()
+        for value in ("v3.1", "xxx", "yyy"):
+            with self.subTest(value=value):
+                Path("veiltrium.sh").write_text(fields.replace(value, value + "1"))
+                self.assertTrue(release_metadata_changed(base, self.commit()))
 
     def test_deleted_installer_does_not_claim_release_metadata(self):
         base = self.release_fixture()

@@ -4,7 +4,7 @@
 # runs on the router (awgm-box fork, linux-amd64 of the same release) and with
 # BusyBox applets instead of GNU tools where the router has BusyBox.
 # This is a simulation: there is no Russian home network here.
-set -euxo pipefail
+set -euo pipefail
 FORK_VER="44"
 FORK_ASSET="awgm-box-${FORK_VER}-linux-amd64"
 FORK_SHA="59b092fc760afd952b90644609bf2e2c2f42b5006cf647129c151160340aa204"
@@ -16,7 +16,7 @@ gh release download "$FORK_VER" --repo hoaxisr/awgm-box \
     --pattern "$FORK_ASSET" --dir "$W" --clobber
 echo "$FORK_SHA  $W/$FORK_ASSET" | sha256sum -c
 install -m 755 "$W/$FORK_ASSET" "$W/sing-box"
-"$W/sing-box" version | head -1
+"$W/sing-box" version | sed -n '1p'
 
 # BusyBox applets first in PATH (the router's userland); curl, ip, iptables, tcpdump stay real.
 BB="$(command -v busybox)"
@@ -85,7 +85,7 @@ test "$(t reality .route)" = verified
 sudo ip netns exec ext ip rule del pref 100
 
 # 4) a local redirect of the test traffic: no packets from the test client reach the WAN
-sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport 443 -j REDIRECT --to-ports 9
+sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport "${VT_TEST_REALITY_PORT:-443}" -j REDIRECT --to-ports 9
 probe --reality --wan veth-e
 test "$(t reality .route)" = route_unverified
 test "$(t reality .status)" = fail
@@ -94,7 +94,7 @@ sudo ip netns exec ext iptables -t nat -F OUTPUT
 #     evidence: only packets from the test client's own sockets count
 sudo ip netns exec ext setpriv --reuid=65534 --regid=65534 --clear-groups sh -c 'while :; do curl -sk -o /dev/null --max-time 2 https://192.0.2.1/; sleep 0.2; done' &
 NOISE=$!
-sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport 443 -m owner --uid-owner 0 -j REDIRECT --to-ports 9
+sudo ip netns exec ext iptables -t nat -A OUTPUT -p tcp -d 192.0.2.1 --dport "${VT_TEST_REALITY_PORT:-443}" -m owner --uid-owner 0 -j REDIRECT --to-ports 9
 probe --reality --wan veth-e
 sudo kill "$NOISE" || true; sudo pkill -f "while :; do curl" || true
 sudo ip netns exec ext iptables -t nat -F OUTPUT
@@ -251,7 +251,7 @@ imp "$W/t4.json"; test "$IRC" = 1; grep -F 'unsigned run(s)' "$W/imp.log" >/dev/
 # signed with the right key but 40 days old (the HMAC here comes from OpenSSL: it must agree)
 KEY="$(sudo sed -n 's/^PROBE_KEY=//p' /etc/veiltrium/probe.env)"
 OLD_TS="$(( $(date +%s) - 40 * 86400 ))"
-REC="v2|${OLD_TS}|00000000000000aa|192.0.2.1|veth-e|reality|${SITE}|443|verified|ok|2/2|50|300000|"
+REC="v2|${OLD_TS}|00000000000000aa|192.0.2.1|veth-e|reality|${SITE}|${VT_TEST_REALITY_PORT:-443}|verified|ok|2/2|50|300000|"
 HDR="v2run|${OLD_TS}|00000000000000aa|192.0.2.1|veth-e|1|$(printf '%s\n' "$REC" | sha256sum | cut -c1-64)"
 hm() { printf '%s' "$1" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:${KEY}" | awk '{print $NF}'; }
 jq -n --arg r "$REC" --arg m "$(hm "$REC")" --arg h "$HDR" --arg hm "$(hm "$HDR")" \

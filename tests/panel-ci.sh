@@ -96,7 +96,7 @@ jq -e '.schema == "veiltrium-russia/1"' "$W/body"
 sudo cat /root/veiltrium/panel.txt > "$W/panel.txt"
 ADMIN="$(sudo awk -F= '$1=="R_ADMIN_UUID"{print $2}' /usr/local/etc/xray/reality.env)"
 [[ "$ADMIN" =~ ^[0-9a-f-]{36}$ ]]
-grep -E "^  vless://${ADMIN}@[0-9.]+:443\?.*#Veiltrium.*-panel$" "$W/panel.txt" >/dev/null
+grep -E "^  vless://${ADMIN}@[0-9.]+:${VT_TEST_REALITY_PORT:-443}\?.*#Veiltrium.*-panel$" "$W/panel.txt" >/dev/null
 SRV="$(sed -n 's#^.*open in the browser:  http://\([0-9.]*\):'"$P"'/$#\1#p' "$W/panel.txt" | tail -n 1)"
 [[ -n "$SRV" && "$SRV" != 127.0.0.1 ]]
 sudo jq -e --arg a "$ADMIN" '(.inbounds[0].settings.clients[-1] == {id: $a, flow: "xtls-rprx-vision", email: "@panel"})
@@ -112,7 +112,7 @@ xray_client() {   # $1 = UUID, $2 = SOCKS port: a client like the one in an app,
     sni="$(sudo awk -F= '$1=="R_SITE"{print $2}' /usr/local/etc/xray/reality.env)"
     cat > "$W/x-$2.json" <<EOF
 {"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":$2,"protocol":"socks"}],
- "outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.1","port":443,
+ "outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"192.0.2.1","port":${VT_TEST_REALITY_PORT:-443},
    "users":[{"id":"$1","encryption":"none","flow":"xtls-rprx-vision"}]}]},
    "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"$sni",
    "fingerprint":"chrome","publicKey":"$pub","shortId":"$sid"}}}]}
@@ -157,7 +157,7 @@ if bindto xray 127.0.0.2 "$(sudo awk -F= '$1=="R_STATS_PORT"{print $2}' /usr/loc
 fi
 
 # ---- PANEL_VPN=0 removes the profile (saved); PANEL_VPN=1 brings a new one ---------------------
-sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_VPN=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > "$W/pv0.log" 2>&1 || { tail -40 "$W/pv0.log"; exit 1; }
+sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_VPN=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > "$W/pv0.log" 2>&1 || { tail -40 "$W/pv0.log"; exit 1; }
 if sudo grep -E 'R_ADMIN_UUID|@panel' /usr/local/etc/xray/reality.env /usr/local/etc/xray/config.json; then echo "the panel profile stayed"; exit 1; fi
 sudo jq -e 'has("routing") | not' /usr/local/etc/xray/config.json
 if sudo grep -E '^  vless://' /root/veiltrium/panel.txt; then echo "panel.txt still offers the profile"; exit 1; fi
@@ -165,7 +165,7 @@ if systemctl show veiltrium-panel -p ExecStart --value | grep -F -- '--host'; th
 if sudo nft list chain inet veiltrium output | grep -F '127.0.0.2'; then echo "the firewall still lets Xray reach the panel"; exit 1; fi
 sudo grep -x 'N_PANEL_VPN=0' /etc/veiltrium/node.env >/dev/null
 test "$(sudo sed -n 's/^Password: //p' /root/veiltrium/panel.txt)" = "$PW"     # the password is kept
-sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_VPN=1 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > "$W/pv1.log" 2>&1 || { tail -40 "$W/pv1.log"; exit 1; }
+sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_VPN=1 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > "$W/pv1.log" 2>&1 || { tail -40 "$W/pv1.log"; exit 1; }
 grep -F 'The panel is also reachable through VLESS Reality with its own profile' "$W/pv1.log" >/dev/null   # the installer's own check
 ADMIN2="$(sudo awk -F= '$1=="R_ADMIN_UUID"{print $2}' /usr/local/etc/xray/reality.env)"
 [[ "$ADMIN2" =~ ^[0-9a-f-]{36}$ && "$ADMIN2" != "$ADMIN" ]]
@@ -184,6 +184,8 @@ jq -s -e 'map(.step // empty) | index("check-hysteria") != null and index("commi
 tail -n 1 "$W/add.ndjson" | jq -e '.result.ok == true and .result.name == "web1"'
 test "$(code -b "$J" "$U/api/clients/web1")" = 200
 jq -e '.name == "web1" and (.hysteria2.link | startswith("hysteria2://web1:"))' "$W/body"
+jq -e '(.amneziawg.config | startswith("[Interface]")) and (.trusttunnel.config | contains("[endpoint]"))
+    and ((.routing.ru_direct | not) or (.amneziawg.config_ru | contains("AllowedIPs = ")))' "$W/body" >/dev/null
 L="$(jq -r .hysteria2.link "$W/body")"
 printf 'server: "%s"\nsocks5:\n  listen: 127.0.0.1:18121\n' "$(printf '%s' "$L" | sed -E 's#@[^:/]+:#@127.0.0.1:#')" > "$W/h.yaml"
 /usr/local/bin/hysteria client -c "$W/h.yaml" > "$W/h.log" 2>&1 &
@@ -208,7 +210,7 @@ test "$(code -c "$J" -X POST "$U/api/login" "${h[@]}" -d "{\"password\":\"$NEW\"
 # ---- a plain re-run keeps the panel as it is ----------------------------------------------
 id0="$(systemctl show veiltrium-panel -p InvocationID --value)"
 f0="$(sudo sha256sum /usr/local/bin/veiltrium-panel /etc/veiltrium-panel/auth /etc/systemd/system/veiltrium-panel.service)"
-sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > "$W/rerun.log" 2>&1 || { tail -40 "$W/rerun.log"; exit 1; }
+sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > "$W/rerun.log" 2>&1 || { tail -40 "$W/rerun.log"; exit 1; }
 test "$id0" = "$(systemctl show veiltrium-panel -p InvocationID --value)"
 test "$f0" = "$(sudo sha256sum /usr/local/bin/veiltrium-panel /etc/veiltrium-panel/auth /etc/systemd/system/veiltrium-panel.service)"
 if sudo grep -F "$NEW" /var/log/veiltrium-install.log; then echo "the panel password is in the install log"; exit 1; fi

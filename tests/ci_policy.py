@@ -10,25 +10,26 @@ import subprocess
 CRITICAL = {
     "veiltrium.sh", "tools/keenetic-vpn-probe.sh",
     ".github/workflows/panel-release.yml", ".github/workflows/installer-release.yml",
-    "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh",
+    "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh",
 }
 CI_WORKFLOWS = {
     ".github/workflows/fast.yml", ".github/workflows/e2e.yml",
     ".github/workflows/integration.yml", ".github/workflows/dependencies.yml",
     ".github/actionlint.yaml",
 }
-FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"}
+FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/lib/awg-fixture.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"}
 
 
 def risk(path):
-    if path in CRITICAL:
+    if path in CRITICAL or path.startswith(("installer/", "node/")) or path == "tools/build-installer.py":
         return "full"
     if path in CI_WORKFLOWS:
         return "integration"
     if path.startswith("tests/browser/") or path.startswith("panel/web/"):
         return "fast"
     if path.startswith("panel/") or path in {
-        "tests/clients-ci.sh", "tests/panel-ci.sh", "tests/features-ci.sh", "tests/release-panel-ci.sh"
+        "tests/clients-ci.sh", "tests/panel-ci.sh", "tests/features-ci.sh", "tests/release-panel-ci.sh",
+        "tests/amneziawg-ci.sh", "tests/amneziawg-netns.sh", "tests/singbox-netns.sh", "tools/awg-linux.py",
     }:
         return "integration"
     if path in FAST_TESTS or (path.startswith("tests/unit-") and path.endswith(".sh")):
@@ -59,7 +60,7 @@ def changed_files(base, head):
 
 def installer_metadata(text):
     return dict(re.findall(
-        r'^(SCRIPT_VERSION|PANEL_VERSION|PANEL_SHA256_AMD64|PANEL_SHA256_ARM64)="([^"]*)"$',
+        r'^(SCRIPT_VERSION|PANEL_VERSION|PANEL_SHA256_AMD64|PANEL_SHA256_ARM64|NODE_SHA256_AMD64|NODE_SHA256_ARM64|AWG_VERSION)="([^"]*)"$',
         text, re.MULTILINE))
 
 
@@ -69,7 +70,7 @@ def release_metadata_changed(base, head):
         result = subprocess.run(["git", "show", f"{revision}:veiltrium.sh"],
                                 capture_output=True, text=True, check=False)
         metadata.append(installer_metadata(result.stdout))
-    return all(len(fields) == 4 for fields in metadata) and metadata[0] != metadata[1]
+    return all(len(fields) >= 4 for fields in metadata) and metadata[0] != metadata[1]
 
 
 def main():

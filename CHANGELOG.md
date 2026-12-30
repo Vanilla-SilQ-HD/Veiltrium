@@ -11,6 +11,22 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## [2026-12-30] - 2026-12-30
+
+Panel and node 0.2.2
+
+### Added
+- AmneziaWG 3.1 uses the official Go implementation v3.1.20261221. A fresh supported node selects an available UDP port, private networks, uplinks and MTU. Existing nodes opt in with `AWG_ENABLE=1`. Each device has its own key pair, address and traffic counters.
+- Supported profiles can route Russian networks directly. Fresh nodes enable this option. Existing installations retain their previous policy. Use `RU_BYPASS=0` for a full tunnel. Direct traffic exposes the client IP to the destination and bypasses server quotas.
+- Full and split exports for sing-box, AmneziaWG and TrustTunnel CLI. The panel shows the routing choice, allocation date and client compatibility. Reimport to update a device.
+
+### Changed
+- The single-file installer is generated from ordered source modules. CI verifies the generated file, runs isolated networking and key rotation tests, and checks published component hashes on both supported Ubuntu versions.
+- The installer preserves saved endpoints, checks for port and route conflicts, validates the client registry during encrypted migration and restores interrupted tunnel changes. Disabled clients no longer expose credentials in their files or the panel.
+- Import checks complete archive records and end markers before extracting any files.
+- Active sing-box profiles check available routes every minute when a standby is configured. Single-server profiles keep the three-minute interval.
+- A device change updates the affected files only. The optional Linux client tool loads large AmneziaWG split profiles with a single route batch.
+
 ## [2026-12-04] - 2026-12-04
 
 Web panel: 0.1.10
@@ -286,7 +302,18 @@ blocking and transactional changes with automatic rollback.
 
 ## Web panel
 
-The panel is released separately (`panel-vX.Y.Z`; amd64 and arm64 with SHA256SUMS).
+The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
+
+### [0.2.2] - 2026-12-30
+- The node retries a slow or interrupted RIPEstat download once when no verified cache is available. The installer runs the download alongside service setup. An interrupted update leaves the previous list in place.
+
+### [0.2.1] - 2026-12-30
+- AmneziaWG downloads use `awg-*.conf`. This avoids automatic VM networking on Linux systems where systemd-networkd assigns another IPv4 address to `vt-*` interfaces. The server binary is unchanged.
+
+### [0.2.0] - 2026-12-30
+- The panel displays AmneziaWG readiness, port, MTU and traffic. The setup guide supports full and split profiles and includes desktop TrustTunnel CLI exports.
+- The new `veiltrium-node` binary runs AmneziaWG 3.1, manages device profiles and validates RIPEstat routing data independently of the optional web panel. The distribution includes third-party notices and SHA-256 digests for Linux amd64 and arm64.
+- Panel session handling and API requests have separate modules. JSON requests are size-limited, and disabled clients cannot download credentials. Updated the Go toolchain to 1.26.12.
 
 ### [0.1.10] - 2026-11-25
 - Updated Svelte to 5.59.1, Vite to 8.3.8 and the Playwright test dependency to 1.65.1.
@@ -350,6 +377,9 @@ The panel is released separately (`panel-vX.Y.Z`; amd64 and arm64 with SHA256SUM
 [2026-10-13.3]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13.1...v2026.10.13.3
 [2026-10-13.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13...v2026.10.13.1
 [2026-10-13]: https://github.com/Vanilla-SilQ-HD/Veiltrium/tree/v2026.10.13
+[0.2.2]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.1...panel-v0.2.2
+[0.2.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.0...panel-v0.2.1
+[0.2.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.10...panel-v0.2.0
 [0.1.10]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.9...panel-v0.1.10
 [0.1.9]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.8...panel-v0.1.9
 [0.1.8]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.1.7...panel-v0.1.8

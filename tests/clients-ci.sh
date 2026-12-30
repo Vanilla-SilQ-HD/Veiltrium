@@ -10,7 +10,7 @@ SB="$(find /tmp/sb -type f -name sing-box | head -1)"
 TTC="$(find /tmp/ttc -type f -name trusttunnel_client | head -1)"
 test -x "$SB"; test -x "$TTC"
 W="$(mktemp -d)"
-inst() { sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh "$@"; }
+inst() { sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh "$@"; }
 code204() {
     curl -s -o /dev/null -w '%{http_code}' --max-time 12 --socks5-hostname "127.0.0.1:$1" \
         https://www.gstatic.com/generate_204 || true
@@ -167,8 +167,9 @@ if sudo bash ./veiltrium.sh --show-client ../anna --json - > /dev/null 2>&1; the
 
 # ---- a plain re-run with clients changes nothing ---------------------------------------
 KEEP="/etc/hysteria/config.yaml /etc/hysteria/node.env /usr/local/etc/xray/config.json
-  /etc/trusttunnel/credentials.toml /etc/veiltrium/clients/anna.env /etc/veiltrium/node.env"
-ids() { for s in hysteria-server xray trusttunnel; do systemctl show "$s" -p InvocationID --value; done; }
+  /etc/trusttunnel/credentials.toml /etc/veiltrium/clients/anna.env /etc/veiltrium/node.env
+  /etc/veiltrium/amneziawg.json /etc/veiltrium/awg-server.json /root/veiltrium/clients/anna.awg.conf"
+ids() { for s in hysteria-server xray trusttunnel veiltrium-awg; do systemctl show "$s" -p InvocationID --value; done; }
 links() { sudo grep -hE '^(hysteria2|vless|tt)://' "$MAIN" "$A"; }
 before="$(sudo sha256sum $KEEP)"; ids0="$(ids)"; links0="$(links)"
 inst > "$W/rerun.log" 2>&1 || { tail -40 "$W/rerun.log"; exit 1; }
@@ -186,6 +187,8 @@ sudo systemctl reset-failed xray; sudo systemctl restart xray
 echo "failed add: rc=$rc"; test "$rc" = 1
 grep -F 'the previous clients and settings were restored' "$W/fail.log" >/dev/null
 sudo test ! -e /etc/veiltrium/clients/bob.env
+sudo jq -e '(.peers|keys)==["anna","main"]' /etc/veiltrium/awg-server.json >/dev/null
+systemctl is-active --quiet veiltrium-awg
 sudo test ! -e /root/veiltrium/clients/bob.txt
 test "$before" = "$(sudo sha256sum $KEEP)"
 test -z "$(sudo find /var/lib/veiltrium/txn -name pending)"
@@ -193,13 +196,15 @@ systemctl is-active hysteria-server xray trusttunnel
 expect "anna after the rollback: hysteria2" "$(hy_case "$A_H")" 204
 
 # ---- remove: the credentials stop working at once -----------------------------------------
-sudo env NEEDRESTART_SUSPEND=1 VEILTRIUM_PROGRESS=1 PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --remove-client anna --json - \
+sudo env NEEDRESTART_SUSPEND=1 VEILTRIUM_PROGRESS=1 NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh --remove-client anna --json - \
     > "$W/rm.json" 2> "$W/rm.log" || { cat "$W/rm.log"; exit 1; }
 jq -e '.ok == true and .action == "remove" and .name == "anna" and .main_hysteria_link_changed == false' "$W/rm.json"
-test "$(grep '^::step ' "$W/rm.log" | cut -d' ' -f2 | tr '\n' ' ')" = "write restart check-hysteria check-reality check-trusttunnel commit finished "
+test "$(grep '^::step ' "$W/rm.log" | cut -d' ' -f2 | tr '\n' ' ')" = "write restart check-hysteria check-reality check-trusttunnel check-amneziawg commit finished "
 grep -F 'Client anna removed' "$W/rm.log" >/dev/null
 sudo jq -e '.clients.added == 0' /var/lib/veiltrium/report.json
 sudo test ! -e /etc/veiltrium/clients/anna.env
+sudo test ! -e /root/veiltrium/clients/anna.awg.conf
+sudo jq -e '(.peers|keys)==["main"]' /etc/veiltrium/awg-server.json >/dev/null
 sudo test ! -e "$A"
 if sudo grep -F 'anna' /etc/hysteria/config.yaml /usr/local/etc/xray/config.json /etc/trusttunnel/credentials.toml; then
     echo "the removed client is still in a config"; exit 1

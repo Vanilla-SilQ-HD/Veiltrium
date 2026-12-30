@@ -58,8 +58,9 @@
   let canAdd = $derived(valid(name) && !taken);
   let nameHint = $derived(name && taken ? t('add.taken') : name && !valid(name) ? t('add.invalid') : t('add.rules'));
 
-  const addOrder = ['write', 'restart', 'check-hysteria', 'check-reality', 'check-trusttunnel', 'commit'];
-  let order = $derived(addOrder.filter((s) => (s !== 'check-reality' || detail?.vless !== null) && (s !== 'check-trusttunnel' || detail?.trusttunnel !== null)));
+  const addOrder = ['write', 'restart', 'check-hysteria', 'check-reality', 'check-trusttunnel', 'check-amneziawg', 'commit'];
+  let order = $derived(addOrder.filter((s) => (s !== 'check-reality' || detail?.vless !== null) && (s !== 'check-trusttunnel' || detail?.trusttunnel !== null)
+    && (s !== 'check-amneziawg' || list?.amneziawg || detail?.amneziawg || steps.includes(s))));
 
   function openAdd() {
     dialog = 'add'; name = ''; steps = []; finished = false; changeError = ''; notice = '';

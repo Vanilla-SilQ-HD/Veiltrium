@@ -39,6 +39,8 @@ for list in "" 203.0.113.5,198.51.100.9; do
     tag="standby=${list:-none}"
     if [[ -n "${list}" ]]; then standby_parse "${list}"; else STANDBY=(); fi
     n=${#STANDBY[@]}
+    interval=3m
+    if (( n )); then interval=1m; fi
 
     # ---- main client: the subscription decodes to exactly the expected links
     want="$(hy2_link main 'pa"ss')"
@@ -60,11 +62,14 @@ for list in "" 203.0.113.5,198.51.100.9; do
     check "$(jq -r '.outbounds[] | select(.tag == "hy2") | .tls.certificate_public_key_sha256[0] + " " + (.tls.insecure | tostring) + " " + .password' <<<"${p}")" \
         'ddeeff false main:pa"ss' "[${tag}] main: hysteria2 outbound keeps the pin, insecure false"
     check "$(jq -r '.outbounds[] | select(.tag == "auto") | (.outbounds | length | tostring) + " " + .type + " " + .interval + " " + (.tolerance | tostring) + " " + .url' <<<"${p}")" \
-        "$(( 2 * (n + 1) )) urltest 3m 50 https://www.gstatic.com/generate_204" "[${tag}] main: urltest covers all outbounds"
+        "$(( 2 * (n + 1) )) urltest ${interval} 50 https://www.gstatic.com/generate_204" "[${tag}] main: urltest covers all outbounds"
+    jq -e '([.outbounds[] | select(.tag == "auto").outbounds[]] ==
+            [.outbounds[] | select(.tag == "proxy").outbounds[1:][]])' <<<"${p}" >/dev/null
+    check $? 0 "[${tag}] main: automatic and manual choices agree"
     check "$(jq -r '.outbounds[] | select(.tag == "proxy") | .type + " " + .default + " " + .outbounds[0] + " " + (.outbounds | length | tostring)' <<<"${p}")" \
         "selector auto auto $(( 2 * (n + 1) + 1 ))" "[${tag}] main: selector proxy, default auto"
-    check "$(jq -r '.inbounds[0] | .type + " " + (.auto_route | tostring) + " " + (.strict_route | tostring) + " " + .address[0] + " " + .stack' <<<"${p}")" \
-        "tun true true 172.19.0.1/30 mixed" "[${tag}] main: tun inbound"
+    check "$(jq -r '.inbounds[0] | .type + " " + (.auto_route | tostring) + " " + (.strict_route | tostring) + " " + (.address | join(","))' <<<"${p}")" \
+        "tun true true 172.19.0.1/30,fdfe:dcba:9876::1/126" "[${tag}] main: tun inbound"
     check "$(jq -r '.route.final + " " + (.route.auto_detect_interface | tostring) + " " + (.route.rules | map(.action // .outbound) | join(","))' <<<"${p}")" \
         "proxy true sniff,hijack-dns,direct" "[${tag}] main: route"
     check "$(jq -r '.dns.servers[0] | .type + " " + .detour' <<<"${p}")" "https proxy" "[${tag}] main: DNS through the proxy"

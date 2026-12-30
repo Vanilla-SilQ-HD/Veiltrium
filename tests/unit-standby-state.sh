@@ -11,6 +11,7 @@ FAIL=0
 check() { if [[ "$1" == "$2" ]]; then echo "ok   $3"; else echo "FAIL $3: $1 != $2"; FAIL=1; fi; }
 STATE_DIR="${T}/state"; HY2_CERT="${T}/hy.crt"; TT_DIR="${T}/tt"; MTS_RECORDS="${T}/mts"
 JSON_OUT="${T}/result.json"
+AWG_STATE="${T}/amneziawg.json"
 PROBE_KEY="$(printf 'ab%.0s' {1..32})"
 PUBLIC_IP=203.0.113.5
 H_AUTH=userpass; H_PASSWORD=main-password; H_SNI=hy.example; H_MASQ=auto; HY2_PORT=443
@@ -24,6 +25,14 @@ receipt="$(standby_receipt)"
 standby_receipt_valid "${receipt}"; check $? 0 'a shared-node receipt authenticates'
 PUBLIC_IP=198.51.100.9; N_NAME=PL; R_ADMIN_UUID=local-admin; H_STATS_PORT=29999
 check "$(standby_fingerprint)" "${fp}" 'address, label, panel account and stats ports may differ'
+printf '%s\n' '{"network":{"port":4200,"mtu":1350,"uplink":"eth0"},"enabled":true,"clients":{"main":{"slot":2}}}' > "${AWG_STATE}"
+with_awg="$(standby_fingerprint)"
+check "$([[ "$with_awg" != "$fp" ]] && echo changed)" changed 'AmneziaWG affects standby state'
+sed -i 's/eth0/ens5/g;s/1350/1310/g' "${AWG_STATE}"
+check "$(standby_fingerprint)" "$with_awg" 'physical uplink and MTU may differ'
+sed -i 's/"slot":2/"slot":3/' "${AWG_STATE}"
+check "$([[ "$(standby_fingerprint)" != "$with_awg" ]] && echo changed)" changed 'a changed AmneziaWG peer invalidates the snapshot'
+rm -f -- "${AWG_STATE}"
 standby_verify "${receipt}"
 check "$(jq -r '.servers[0].state' "${JSON_OUT}")" matching 'matching snapshot is recorded'
 check "$(stat -c %a "${STATE_DIR}/standby/203.0.113.5.receipt")" 600 'stored receipt is root-only'
