@@ -55,6 +55,42 @@ if [[ -n "${VT_TEST_POLICY:-}" ]]; then
 else
     routing_fixture "$RU_ROUTES"
 fi
+# A partial or interrupted fetch cannot replace a live routing policy.
+(
+    mkdir -m 700 "$TMPD/staged"; TMPD="$TMPD/staged"
+    source_routes="$RU_ROUTES"; RU_ROUTES="$TMPD/live.json"
+    NODE_TOOL=mock_routes
+    mock_routes() {
+        if [[ "$1" == routes-date ]]; then "$NODE_BIN" "$@"; return; fi
+        case "$response" in
+            good) cp "$source_routes" "$2" ;;
+            bad) printf '{}\n' > "$2" ;;
+            interrupted) cp "$source_routes" "$2"; return 1 ;;
+            wait) exec sleep 60 ;;
+        esac
+    }
+    response=good
+    start_ru_routes
+    [[ -n "$RU_PID" && ! -e "$RU_ROUTES" ]]
+    finish_ru_routes
+    [[ -z "$RU_PID" && "$RU_READY" == 1 && "$(stat -c %a "$RU_ROUTES")" == 600 ]]
+    response=bad
+    start_ru_routes; finish_ru_routes
+    [[ "$RU_READY" == 1 ]]; cmp "$source_routes" "$RU_ROUTES"
+    response=wait
+    start_ru_routes; stop_pid "$RU_PID"; RU_PID=""
+    cmp "$source_routes" "$RU_ROUTES"
+    rm -f "$RU_ROUTES"
+    response=interrupted
+    start_ru_routes; finish_ru_routes
+    [[ "$RU_READY" == 0 && ! -e "$RU_ROUTES" ]]
+    response=bad
+    start_ru_routes; finish_ru_routes
+    [[ "$RU_READY" == 0 && -z "$RU_DATE" && ! -e "$RU_ROUTES" ]]
+    RU_BYPASS=0
+    start_ru_routes; finish_ru_routes
+    [[ -z "$RU_PID" ]]
+)
 load_ru_routes; [[ "$RU_READY" == 1 ]]
 write_client_files
 base="$TMPD/clients/bob"

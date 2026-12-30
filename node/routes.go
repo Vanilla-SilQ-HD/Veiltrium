@@ -41,7 +41,10 @@ func parseAllocation(r io.Reader, now time.Time) (routing, error) {
 	var a allocation
 	const limit = 2 << 20
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil || len(b) > limit || json.Unmarshal(b, &a) != nil || a.Status != "ok" || a.Endpoint != "country-resource-list" {
+	if err != nil {
+		return routing{}, err
+	}
+	if len(b) > limit || json.Unmarshal(b, &a) != nil || a.Status != "ok" || a.Endpoint != "country-resource-list" {
 		return routing{}, errRoutes
 	}
 	stamp, err := time.Parse("2006-01-02T15:04:05", a.Data.QueryTime)
@@ -165,34 +168,49 @@ func (r routing) allowedIPs(endpoint string) (string, error) {
 	return allowed.String(), nil
 }
 
-// Refresh only on explicit installer runs. The client never fetches a remote
-// policy while connecting. A missing or expired policy means a full tunnel.
-func refresh(path string) error {
-	now := time.Now().UTC()
+// Never follow a redirect or relax validation after a slow response.
+func fetchRoutes(url string, now time.Time, timeout time.Duration) (routing, error) {
+	client := http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	res, err := client.Get(url)
+	if err != nil {
+		return routing{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		if res.StatusCode < 500 || res.Header.Get("Retry-After") != "" {
+			return routing{}, fmt.Errorf("%w: RIPEstat HTTP status %d", errRoutes, res.StatusCode)
+		}
+		return routing{}, fmt.Errorf("RIPEstat HTTP status %d", res.StatusCode)
+	}
+	return parseAllocation(res.Body, now)
+}
+
+// The installer starts this while it configures the services. A working
+// snapshot never waits for a retry. Only a cold or expired cache needs the
+// longer request, as RIPEstat may take nearly a minute to build a response.
+func refresh(path, url string, now time.Time, retryDelay time.Duration) error {
 	old, stamp, cachedErr := cachedRoutes(path, now)
 	if cachedErr == nil && now.Sub(stamp) < 7*24*time.Hour {
 		return nil
 	}
-	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get(ripeURL)
-	if err == nil {
-		defer res.Body.Close()
-		if res.StatusCode == http.StatusOK {
-			var next routing
-			next, err = parseAllocation(res.Body, now)
-			if err == nil {
-				if cachedErr == nil && next.Date <= old.Date {
-					return nil
-				}
-				return writeJSON(path, next)
-			}
-		} else {
-			err = fmt.Errorf("RIPEstat HTTP status %d", res.StatusCode)
-		}
+	next, err := fetchRoutes(url, now, 12*time.Second)
+	if cachedErr != nil && err != nil && !errors.Is(err, errRoutes) {
+		fmt.Fprintln(os.Stderr, "RU routes: no usable snapshot, retrying RIPEstat once.")
+		time.Sleep(retryDelay)
+		next, err = fetchRoutes(url, now, time.Minute)
 	}
-	if cachedErr == nil {
+	if err != nil {
+		if cachedErr != nil {
+			return fmt.Errorf("cannot refresh RU routes: %w", err)
+		}
 		fmt.Fprintf(os.Stderr, "RU routes: keeping the last verified list from %s (%v)\n", old.Date, err)
 		return nil
 	}
-	return fmt.Errorf("cannot refresh RU routes: %w", err)
+	if cachedErr == nil && next.Date <= old.Date {
+		return nil
+	}
+	return writeJSON(path, next)
 }

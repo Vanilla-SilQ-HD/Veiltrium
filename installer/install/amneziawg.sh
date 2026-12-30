@@ -53,4 +53,4 @@ install_awg() {
     txn_commit amneziawg
 }
 install_awg
-refresh_ru_routes
+finish_ru_routes

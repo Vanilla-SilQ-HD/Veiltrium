@@ -102,7 +102,7 @@ func run(args []string) error {
 		return serve()
 	case "routes":
 		if len(args) == 1 {
-			return refresh(args[0])
+			return refresh(args[0], ripeURL, time.Now().UTC(), 2*time.Second)
 		}
 	case "routes-date":
 		if len(args) == 1 {

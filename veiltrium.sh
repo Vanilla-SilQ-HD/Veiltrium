@@ -275,6 +275,7 @@ TMPD=""
 TEE_PID=""
 CLIENT_PID=""
 SERVER_PID=""
+RU_PID=""
 TXN_OPEN=()
 TRIAL_STARTING=0
 CLIENT_FILES_STALE=0
@@ -5276,17 +5277,36 @@ load_ru_routes() {
     return 0
 }
 
-refresh_ru_routes() {
-    if [[ "${RU_BYPASS}" == 1 ]]; then
-        "${NODE_BIN}" routes "${RU_ROUTES}" || true
-        load_ru_routes
-        if (( RU_READY )); then
-            ok "Direct RU routing available in client profiles (RIPEstat, ${RU_DATE}). Destinations see the client's own IP."
-        else
-            warn "No verified RU list is available. Using the full tunnel instead."
-        fi
-    else
+# Fetch into this run's private staging directory. A killed installer must
+# not replace the live cache or hold the lock while RIPEstat responds.
+start_ru_routes() {
+    [[ "${RU_BYPASS}" == 1 ]] || return 0
+    local route_file="${TMPD}/ru-routes.json"
+    if [[ -s "${RU_ROUTES}" ]] && "${NODE_TOOL}" routes-date "${RU_ROUTES}" >/dev/null 2>&1; then
+        install -m 600 "${RU_ROUTES}" "${route_file}"
+    fi
+    "${NODE_TOOL}" routes "${route_file}" </dev/null >"${TMPD}/ru-routes.log" 2>&1 7>&- 9>&- &
+    RU_PID=$!
+}
+
+finish_ru_routes() {
+    if [[ "${RU_BYPASS}" != 1 ]]; then
         info "Full tunnel for internet traffic. RU_BYPASS=1 enables direct RU routing."
+        return 0
+    fi
+    local route_file="${TMPD}/ru-routes.json"
+    if wait "${RU_PID}" && ! cmp -s "${route_file}" "${RU_ROUTES}" && \
+        "${NODE_BIN}" routes-date "${route_file}" >/dev/null 2>&1; then
+        install -m 600 "${route_file}" "${RU_ROUTES}.new"
+        mv -f "${RU_ROUTES}.new" "${RU_ROUTES}"
+    fi
+    RU_PID=""
+    cat "${TMPD}/ru-routes.log"
+    load_ru_routes
+    if (( RU_READY )); then
+        ok "Direct RU routing available in client profiles (RIPEstat, ${RU_DATE}). Destinations see the client's own IP."
+    else
+        warn "No verified RU list is available. Using the full tunnel instead."
     fi
 }
 
@@ -5680,6 +5700,7 @@ cleanup() {
     fi
     stop_pid "${CLIENT_PID}"
     stop_pid "${SERVER_PID}"
+    stop_pid "${RU_PID}"
     if (( ${#TXN_OPEN[@]} )); then
         printf '    ! interrupted while changing %s: restoring the previous settings\n' "${TXN_OPEN[*]}"
         "${RECOVER_BIN}" --now || true
@@ -6536,6 +6557,7 @@ if [[ -z "${PUBLIC_IP}" ]]; then
 fi
 prepare_node
 prepare_awg
+start_ru_routes
 
 if [[ -f /etc/nftables.conf && ! -f /etc/nftables.conf.orig-veiltrium ]] && ! grep -qE 'veiltrium|hy2-secure-install' /etc/nftables.conf; then
     cp -p /etc/nftables.conf /etc/nftables.conf.orig-veiltrium
@@ -7500,7 +7522,7 @@ install_awg() {
     txn_commit amneziawg
 }
 install_awg
-refresh_ru_routes
+finish_ru_routes
 
 # ---- Home-network probe profile ----------------------------------------------
 load_probe_env

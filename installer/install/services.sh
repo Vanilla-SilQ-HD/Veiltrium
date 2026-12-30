@@ -45,6 +45,7 @@ if [[ -z "${PUBLIC_IP}" ]]; then
 fi
 prepare_node
 prepare_awg
+start_ru_routes
 
 if [[ -f /etc/nftables.conf && ! -f /etc/nftables.conf.orig-veiltrium ]] && ! grep -qE 'veiltrium|hy2-secure-install' /etc/nftables.conf; then
     cp -p /etc/nftables.conf /etc/nftables.conf.orig-veiltrium

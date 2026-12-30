@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,5 +133,63 @@ func TestRoutingPolicy(t *testing.T) {
 		if _, err := parseAllocation(strings.NewReader(bad), now); err == nil {
 			t.Fatal("invalid feed accepted")
 		}
+	}
+}
+
+func TestRouteRefresh(t *testing.T) {
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "routes.json")
+	data, err := json.Marshal(sampleAllocation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		switch r.URL.Path {
+		case "/slow":
+			if n == 2 {
+				w.Write(data)
+				return
+			}
+		case "/truncated":
+			w.Header().Set("Content-Length", "200")
+			w.Write([]byte("{"))
+			return
+		case "/invalid":
+			w.Write([]byte("{}"))
+			return
+		case "/later":
+			w.Header().Set("Retry-After", "90")
+		case "/redirect":
+			http.Redirect(w, r, "/slow", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	check := func(endpoint string, days, want int, ok bool) {
+		t.Helper()
+		calls.Store(0)
+		err := refresh(path, server.URL+endpoint, now.AddDate(0, 0, days), 0)
+		if (err == nil) != ok || calls.Load() != int32(want) {
+			t.Fatalf("%s after %d days: %d requests, error %v", endpoint, days, calls.Load(), err)
+		}
+	}
+	check("/truncated", 0, 2, false)
+	check("/invalid", 0, 1, false)
+	check("/redirect", 0, 1, false)
+	check("/later", 0, 1, false)
+	check("/unavailable", 0, 2, false)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("untrusted response was cached")
+	}
+	check("/slow", 0, 2, true)
+	check("/unavailable", 0, 0, true)
+	check("/unavailable", 7, 1, true)
+	check("/unavailable", 46, 2, false)
+	check("/slow", 46, 2, false)
+	if _, _, err := cachedRoutes(path, now); err != nil {
+		t.Fatal("failed refresh damaged the previous snapshot")
 	}
 }

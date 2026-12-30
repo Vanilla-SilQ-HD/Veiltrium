@@ -15,6 +15,7 @@ cleanup() {
     fi
     stop_pid "${CLIENT_PID}"
     stop_pid "${SERVER_PID}"
+    stop_pid "${RU_PID}"
     if (( ${#TXN_OPEN[@]} )); then
         printf '    ! interrupted while changing %s: restoring the previous settings\n' "${TXN_OPEN[*]}"
         "${RECOVER_BIN}" --now || true
