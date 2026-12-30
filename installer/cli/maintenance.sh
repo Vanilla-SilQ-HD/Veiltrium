@@ -36,14 +36,34 @@ if [[ "${MODE}" != "install" ]]; then
     load_tt_state
     load_probe_env
     load_ports
-    case "${MODE}" in status|standby-status|standby-receipt|verify-standby|list-clients|show-client|qr|add-client|remove-client|reset-client|set-client|disable-client|enable-client|enforce|trial) load_clients ;; esac
+    case "${MODE}" in subscribe|subscription|unsubscribe|refresh-feeds|status|standby-status|standby-receipt|verify-standby|list-clients|show-client|qr|add-client|remove-client|reset-client|set-client|disable-client|enable-client|enforce|trial) load_clients ;; esac
     load_node_name
+    SUB_DOMAIN=""; SUB_PORT=""; SUB_CERT=""; SUB_KEY=""
+    feed_config
     load_awg
     load_ru_routes
     set_hy2_auth_main
     PUBLIC_IP="${PUBLIC_IP:-${PROBE_SERVER}}"
     if [[ -n "${H_PORT}" ]]; then HY2_PORT="${H_PORT}"; fi
     case "${MODE}" in
+        subscribe|subscription|unsubscribe|refresh-feeds)
+            [[ -n "$H_PASSWORD" && -n "$PUBLIC_IP" ]] || die "No installed node."
+            node_context
+            if (( ! HAVE_REALITY )); then R_SITE=""; fi
+            if [[ "$MODE" == refresh-feeds ]]; then
+                (( SUB_ACTIVE )) || exit 0
+                feed_check_tls "$NODE_BIN"
+                feed_reload_tls
+                if [[ "$RU_BYPASS" == 1 ]]; then
+                    NODE_TOOL="$NODE_BIN"
+                    start_ru_routes
+                    finish_ru_routes
+                fi
+                feed_refresh_all
+            else
+                feed_command "$CLIENT_ARG" "$MODE" "$SUB_FORMAT"
+            fi
+            exit 0 ;;
         standby-status|standby-receipt|verify-standby)
             [[ -n "${H_PASSWORD}" && -n "${PROBE_KEY}" ]] || die "no installed node with a probe key; run the installer first."
             command -v jq >/dev/null 2>&1 || die "jq is missing."
@@ -139,6 +159,7 @@ if [[ "${MODE}" != "install" ]]; then
             [[ -n "${H_PASSWORD}" && -n "${PUBLIC_IP}" && -s "${CLIENT_FILE}" ]] \
                 || die "this server has no installed node yet: run the installer once (bash $0) first."
             node_context
+            if (( ! HAVE_REALITY )); then R_SITE=""; fi
             case "${MODE}" in
                 list-clients)
                     if [[ -n "${JSON_OUT}" ]]; then clients_json | json_emit; else clients_list; fi ;;

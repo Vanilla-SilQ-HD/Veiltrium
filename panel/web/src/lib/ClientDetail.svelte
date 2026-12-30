@@ -8,10 +8,13 @@
   import LimitUsage from './LimitUsage.svelte';
   import { downloadText } from './setup.js';
   import DeviceSetup from './DeviceSetup.svelte';
+  import Subscriptions from './Subscriptions.svelte';
   import { bytes, bytesDec, ago, dateText } from './format.js';
 
   let { c, onRevoke, onReset, onLimits, onDisable, onEnable } = $props(); // c: a veiltrium-client/1 document
   let reveal = $state(false);
+  let feedVisible = $state(false);
+  let anyVisible = $derived(reveal || feedVisible);
   let qrKind = $state('vless');
 
   const dots = '•'.repeat(12);
@@ -38,8 +41,8 @@
     ...(c.vless?.standby_links ?? []).map((v, i) => ({ kind: 'vless', n: i + 1, title: t('cl.standbyLink', { title: t('cl.vless'), n: i + 1 }), value: v })),
     ...(c.trusttunnel?.standby_links ?? []).map((v, i) => ({ kind: 'tt', n: i + 1, title: t('cl.standbyLink', { title: t('cl.tt'), n: i + 1 }), value: v })),
   ].map((l) => ({ ...l, id: l.kind + '-s' + l.n })));
-  let qrTabs = $derived([...links.filter((l) => l.kind !== 'awg'), ...standby]);
-  const tabName = (l) => (l.kind === 'hy2' ? 'HY2' : l.kind === 'vless' ? 'VLESS' : l.kind === 'amneziawg' ? 'AWG' : 'TT') + (l.n ? ' S' + l.n : '');
+  let qrTabs = $derived([...links, ...standby].filter((l) => l.kind !== 'awg' && l.kind !== 'hy2'));
+  const tabName = (l) => (l.kind === 'vless' ? 'VLESS' : l.kind === 'amneziawg' ? 'AWG' : 'TT') + (l.n ? ' S' + l.n : '');
   const tabId = (l) => l.id ?? l.kind;
   let traffic = $derived(c.traffic);
   let qrLink = $derived(qrTabs.find((l) => tabId(l) === qrKind) ?? qrTabs[0]);
@@ -70,6 +73,7 @@
   function download() {
     const lines = [`Veiltrium connection details: node ${c.node_name}, client ${c.name}`,
       'Keep this secret: the links and configs contain passwords and keys.', ''];
+    lines.push(t('cl.hy2Hint'), '');
     for (const l of links) lines.push(`${l.title}:`, l.value, '');
     if (standby.length) {
       lines.push(`Standby servers (${(c.standby ?? []).join(', ')}):`);
@@ -91,8 +95,8 @@
     </div>
     <div class="flex flex-wrap gap-2">
       {#if c.state !== 'disabled'}
-        <button type="button" onclick={() => (reveal = !reveal)} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
-          <Icon name="eye" size={16} /><span>{reveal ? t('cl.hideSecrets') : t('cl.showSecrets')}</span>
+        <button type="button" onclick={() => { reveal = !anyVisible; feedVisible = false; }} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
+          <Icon name="eye" size={16} /><span>{anyVisible ? t('cl.hideSecrets') : t('cl.showSecrets')}</span>
         </button>
         <button type="button" onclick={download} class="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-fg">
           <Icon name="download" size={16} /><span>{t('cl.download')}</span>
@@ -165,12 +169,16 @@
 
   {#key c.name + c.hysteria2?.link + (c.vless?.link ?? '') + c.state}
     <DeviceSetup {c} bind:reveal />
+    {#if c.state !== 'disabled'}
+      <Subscriptions {c} bind:reveal={feedVisible} />
+    {/if}
   {/key}
 
   {#if c.state !== 'disabled' && c.hysteria2}
   <details>
     <summary class="cursor-pointer py-2 text-sm font-medium text-accent">{t('setup.advanced')}</summary>
   <div class="flex flex-wrap gap-5">
+    {#if qrLink}
     <div class="flex flex-col items-center gap-2">
       {#if reveal}
         <QR text={qrLink.value} label={t('cl.qr', { kind: qrLink.title })} />
@@ -189,6 +197,7 @@
         {/each}
       </div>
     </div>
+    {/if}
     <div class="flex min-w-0 flex-[1_1_280px] flex-col gap-3">
       {#each links as l (l.kind)}
         <CopyField title={l.title} hint={l.hint} value={l.value} shown={mask(l.kind, l.value)} multiline={l.multiline} />
@@ -200,7 +209,7 @@
       <span class="text-[15px] font-semibold">{t('cl.standby')}</span>
       <span class="text-xs text-muted">{t('cl.standbyHint', { servers: (c.standby ?? []).join(', ') })}</span>
       {#each standby as l (l.id)}
-        <CopyField title={l.title} hint="" value={l.value} shown={mask(l.kind, l.value)} />
+        <CopyField title={l.title} hint={l.kind === 'hy2' ? t('cl.hy2Hint') : ''} value={l.value} shown={mask(l.kind, l.value)} />
       {/each}
     </div>
   {/if}

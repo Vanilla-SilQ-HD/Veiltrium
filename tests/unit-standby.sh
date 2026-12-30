@@ -34,6 +34,7 @@ gen() {
     strip_phones() {
         awk '/^-+$/ { if (held != "") print held; held = $0; skip = 0; next }
              skip { next }
+             /^1\) Hysteria 2 link for (phone and PC \(v2rayN, Hiddify, NekoBox, sing-box\)|the official client only \(must verify pinSHA256\)):/ { $0 = "1) Hysteria 2 link" }
              held != "" { if ($0 ~ /^[78]\) Phones and apps/) { skip = 1; held = ""; next } print held; held = "" }
              { print }
              END { if (held != "") print held }'

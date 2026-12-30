@@ -13,7 +13,6 @@ export function setupChoices(device, client) {
   if (client.singbox_profile) options.push('singbox');
   if (client.amneziawg?.config) options.push('amneziawg');
   if (['linux', 'windows', 'mac'].includes(device) && client.trusttunnel?.config) options.push('ttcli');
-  if (!client.vless && client.hysteria2) options.push('hy2');
   if (client.routing?.ru_direct && client.singbox_full && options.includes('singbox')) {
     return ['singbox', ...options.filter((o) => o !== 'singbox')];
   }
@@ -34,7 +33,7 @@ export function setupPayload(kind, client, direct = canSplit(kind, client)) {
     const p = kind === 'amneziawg' ? client.amneziawg : client.trusttunnel;
     return (direct && p?.config_ru) || p?.config || '';
   }
-  return ({ vless: client.vless?.link, hy2: client.hysteria2?.link, tt: client.trusttunnel?.link })[kind] ?? '';
+  return ({ vless: client.vless?.link, tt: client.trusttunnel?.link })[kind] ?? '';
 }
 
 export function profileName(kind, c, direct = false) {

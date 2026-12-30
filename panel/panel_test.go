@@ -46,6 +46,7 @@ func TestHashVerify(t *testing.T) {
 
 func TestValidRequest(t *testing.T) {
 	ok := [][2]string{{"status", ""}, {"list-clients", ""}, {"check-russia", ""}, {"show-client", "main"}, {"show-client", "anna"},
+		{"subscribe", "main singbox"}, {"subscribe", "alice happ"}, {"subscription", "alice"}, {"unsubscribe", "main"},
 		{"add-client", "a_b-1"}, {"remove-client", "x"}, {"reset-client", "bob"}, {"audit", ""},
 		{"disable-client", "bob"}, {"enable-client", "bob"},
 		{"set-client", "bob limit=53687091200 expires=2026-12-31 reset=monthly"}, {"set-client", "a_b-1 limit=none expires=none reset=none"},
@@ -56,6 +57,7 @@ func TestValidRequest(t *testing.T) {
 		}
 	}
 	bad := [][2]string{{"reboot", ""}, {"status", "x"}, {"show-client", ""}, {"show-client", "../x"},
+		{"subscribe", "../x singbox"}, {"subscribe", "bob hy2"}, {"subscribe", "bob happ\nstatus"}, {"unsubscribe", "--help"},
 		{"add-client", "Anna"}, {"add-client", "main"}, {"remove-client", "main"}, {"reset-client", "main"}, {"reset-client", "Bob"}, {"reset-client", "a;id"}, {"reset-client", ""}, {"audit", "5"}, {"add-client", "a b"},
 		{"add-client", "a;id"}, {"add-client", strings.Repeat("a", 33)}, {"show-client", "anna\nstatus"}, {"check-russia", "x"},
 		{"disable-client", "main"}, {"enable-client", "main"}, {"disable-client", ""}, {"disable-client", "Bob"}, {"enable-client", "a b"},
@@ -210,6 +212,8 @@ func TestAPI(t *testing.T) {
 			return "::json [{\"time\":\"2026-10-20T10:00:00Z\",\"source\":\"cli\",\"action\":\"install\",\"target\":\"-\",\"result\":\"ok\"}]\n::exit 0\n"
 		case strings.HasPrefix(req, "set-client bob ") || req == "disable-client bob" || req == "enable-client bob":
 			return "::step write\n::json {\"ok\":true}\n::exit 0\n"
+		case req == "subscribe bob singbox", req == "subscription bob", req == "unsubscribe bob":
+			return "::json {\"ok\":true}\n::exit 0\n"
 		case req == "reset-client bob":
 			return "::step write\n::json {\"ok\":true}\n::exit 0\n"
 		case strings.HasPrefix(req, "remove-client"):
@@ -263,6 +267,27 @@ func TestAPI(t *testing.T) {
 		t.Fatalf("add without the CSRF header: %d", r.StatusCode)
 	}
 	h[csrfHeader] = "1"
+	feed := u + "/api/clients/bob/subscription"
+	for _, tc := range []struct {
+		method, body string
+		want         int
+		auth         map[string]string
+	}{
+		{"GET", "", 401, nil},
+		{"POST", `{"format":"singbox"}`, 403, cookie},
+		{"DELETE", "", 403, cookie},
+		{"POST", `{"format":"hy2"}`, 400, h},
+		{"POST", `{"format":"singbox\nstatus"}`, 400, h},
+		{"POST", `{"format":"singbox"}`, 200, h},
+		{"GET", "", 200, cookie},
+		{"DELETE", "", 200, h},
+	} {
+		got := do(t, c, tc.method, feed, tc.body, tc.auth)
+		got.Body.Close()
+		if got.StatusCode != tc.want || !strings.Contains(got.Header.Get("Cache-Control"), "no-store") {
+			t.Fatalf("subscription %s: got %d, want %d", tc.method, got.StatusCode, tc.want)
+		}
+	}
 	r = do(t, c, "POST", u+"/api/clients", `{"name":"anna"}`, h)
 	b, _ = io.ReadAll(r.Body)
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")

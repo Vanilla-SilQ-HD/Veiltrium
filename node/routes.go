@@ -106,6 +106,11 @@ func buildRoutes(set *netipx.IPSet, stamp time.Time) (routing, error) {
 		Domains: []string{"ru", "xn--p1ai", "xn--80adxhks"}}, nil
 }
 
+func routeDate(date string, now time.Time) (time.Time, bool) {
+	stamp, err := time.Parse(time.DateOnly, date)
+	return stamp, err == nil && !stamp.After(now.Add(24*time.Hour)) && now.Sub(stamp) <= 45*24*time.Hour
+}
+
 // Validate the cached data as well as the response. A broken or edited
 // snapshot must never silently open a wider route around the tunnel.
 func cachedRoutes(path string, now time.Time) (routing, time.Time, error) {
@@ -113,8 +118,8 @@ func cachedRoutes(path string, now time.Time) (routing, time.Time, error) {
 	if readJSON(path, &r) != nil || len(r.Direct) > 40000 {
 		return routing{}, time.Time{}, errRoutes
 	}
-	stamp, err := time.Parse(time.DateOnly, r.Date)
-	if err != nil || stamp.After(now.Add(24*time.Hour)) || now.Sub(stamp) > 45*24*time.Hour {
+	stamp, current := routeDate(r.Date, now)
+	if !current {
 		return routing{}, time.Time{}, errRoutes
 	}
 	var b netipx.IPSetBuilder

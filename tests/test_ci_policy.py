@@ -46,7 +46,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(plan(["tools/new-installer.sh"])['profile'], "full")
 
     def test_unit_tests_do_not_launch_system_suites(self):
-        self.assertEqual(plan(["tests/unit-cli.sh", "tests/lib/awg-fixture.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
+        self.assertEqual(plan(["tests/unit-cli.sh", "tests/lib/awg-fixture.sh", "tests/lib/subscriptions.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
 
     def test_empty_diff_needs_no_system_install(self):
         self.assertEqual(plan([])['profile'], "fast")

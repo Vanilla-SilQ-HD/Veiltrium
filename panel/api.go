@@ -19,6 +19,33 @@ func (s *Server) showClient(w http.ResponseWriter, r *http.Request) {
 	s.run(w, r, "show-client", r.PathValue("name"))
 }
 
+// Read the bearer link only on explicit request. Never pass it in an API URL.
+func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !clientNameRE.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "invalid client")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	switch r.Method {
+	case http.MethodGet:
+		s.run(w, r, "subscription", name)
+	case http.MethodPost:
+		var body struct {
+			Format string `json:"format"`
+		}
+		if err := decodeRequest(w, r, 256, &body); err != nil {
+			writeError(w, http.StatusBadRequest, "bad subscription request")
+			return
+		}
+		s.run(w, r, "subscribe", name+" "+body.Format)
+	case http.MethodDelete:
+		s.run(w, r, "unsubscribe", name)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "unsupported method")
+	}
+}
+
 // This only records a signed snapshot; it never connects to or modifies a remote server.
 func (s *Server) verifyStandby(w http.ResponseWriter, r *http.Request) {
 	var body struct {

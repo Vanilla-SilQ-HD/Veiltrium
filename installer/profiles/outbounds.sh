@@ -25,6 +25,7 @@ vless_link() {   # $1 = UUID, $2 = server (default: this node), $3 = link name (
 # ---- sing-box outbound texts (one template each: the main server and every standby) -----
 # $1 = server, $2 = tag, $3 = JSON-escaped Hysteria password.
 hy2_outbound_text() {
+    [[ -n "$PK_SHA" ]] || return 1
     cat <<EOF
 {
   "type": "hysteria2",

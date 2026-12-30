@@ -30,6 +30,10 @@ check "$(W add anna)" "ARGS:--add-client anna" "wrapper: add NAME"
 check "$(W remove anna)" "ARGS:--remove-client anna" "wrapper: remove NAME"
 check "$(W show anna)" "ARGS:--show-client anna" "wrapper: show NAME"
 check "$(W qr main)" "ARGS:--qr main" "wrapper: qr NAME"
+check "$(W subscribe anna singbox)" "ARGS:--subscribe anna singbox" "wrapper: issue subscription"
+check "$(W subscription anna)" "ARGS:--subscription anna" "wrapper: read subscription"
+check "$(W unsubscribe anna)" "ARGS:--unsubscribe anna" "wrapper: revoke subscription"
+check "$(W refresh-feeds)" "ARGS:--refresh-feeds" "wrapper: refresh"
 check "$(W export /root/x.vt)" "ARGS:--export /root/x.vt" "wrapper: export FILE"
 check "$(W russia)" "ARGS:--check-russia" "wrapper: russia"
 check "$(W diagnose)" "ARGS:--diagnose" "wrapper: diagnose"
@@ -71,7 +75,7 @@ grep -q "VT_SCRIPT=${TMPD}/lib/veiltrium.sh" "${TMPD}/cli"; check $? 0 "write_cl
 
 # ---- --help: every documented variable is read by the script
 help_text="$(usage 2>&1)"
-vars="AWG_ENABLE AWG_PORT AWG_MTU RU_BYPASS HY2_PORT REALITY_PORT TT_PORT REALITY_ENABLE TT_ENABLE REALITY_FP REALITY_RESELECT PUBLIC_IP SCANNER_BLOCK RU_BLOCKLISTS MTS_MAX_AGE_DAYS VT_AUTO_REBOOT AUTO_REBOOT_TIME VT_RECONFIGURE TRIAL_MINUTES REALITY_CANDIDATES REALITY_SNI HY2_SNI HY2_MASQUERADE_URL TT_SNI PANEL_ENABLE PANEL_PORT GLOBALPING STANDBY_HOSTS NODE_NAME VT_EXPORT_PASSPHRASE VT_IMPORT_PASSPHRASE ALERT_TG_TOKEN ALERT_TG_CHAT ALERT_WEBHOOK VT_YES PANEL_VPN"
+vars="SUB_DOMAIN SUB_PORT SUB_CERT SUB_KEY AWG_ENABLE AWG_PORT AWG_MTU RU_BYPASS HY2_PORT REALITY_PORT TT_PORT REALITY_ENABLE TT_ENABLE REALITY_FP REALITY_RESELECT PUBLIC_IP SCANNER_BLOCK RU_BLOCKLISTS MTS_MAX_AGE_DAYS VT_AUTO_REBOOT AUTO_REBOOT_TIME VT_RECONFIGURE TRIAL_MINUTES REALITY_CANDIDATES REALITY_SNI HY2_SNI HY2_MASQUERADE_URL TT_SNI PANEL_ENABLE PANEL_PORT GLOBALPING STANDBY_HOSTS NODE_NAME VT_EXPORT_PASSPHRASE VT_IMPORT_PASSPHRASE ALERT_TG_TOKEN ALERT_TG_CHAT ALERT_WEBHOOK VT_YES PANEL_VPN"
 for v in ${vars}; do
     [[ "${help_text}" == *"${v}"* ]]; check $? 0 "help mentions ${v}"
     grep -qE "\\\$\{${v}[:}]|[\"'(\` ]${v}=|read_passphrase ${v}" veiltrium.sh; check $? 0 "script reads ${v}"
@@ -84,7 +88,7 @@ done
 grep -q '^#    bash veiltrium.sh --qr NAME' veiltrium.sh; check $? 0 "modes header (printed by --help) lists --qr"
 # every user-facing mode of the parser is in the modes header (printed by --help), once
 for m in --update --check-update --reselect-reality --dry-run --trial-reality --trial-stop --add-client --remove-client --reset-client \
-         --list-clients --show-client --qr --traffic --traffic-reset --status --diagnose --check-russia --import-mts --test-alert \
+         --list-clients --show-client --qr --subscribe --subscription --unsubscribe --refresh-feeds --traffic --traffic-reset --status --diagnose --check-russia --import-mts --test-alert \
          --set-client --disable-client --enable-client --enforce \
          --audit --panel-password --export --import --uninstall; do
     check "$(grep -cE -- "^#    bash veiltrium.sh ${m}( |$)" veiltrium.sh)" 1 "help lists ${m} once"
@@ -118,13 +122,15 @@ EOF
 check "$(qr_links "${TMPD}/main.txt" | wc -l | tr -d ' ')" 6 "qr: main has 6 link lines (prose is ignored)"
 check "$(qr_links "${TMPD}/anna.txt" | sed 's/:.*//' | paste -sd,)" "hysteria2,vless,tt" "qr: an added client has 3 links in order"
 out="$(qr_show "${TMPD}/main.txt")"
-[[ "${out}" == *"Hysteria 2 (Veiltrium-PL)"* && "${out}" == *"Hysteria 2 (Veiltrium-PL-standby1)"* \
-   && "${out}" == *"VLESS Reality (Veiltrium-PL-standby1)"* && "${out}" == *"TrustTunnel"* ]]; check $? 0 "qr: captions, standby included"
-[[ "${out}" == *"QR<hysteria2://main:pw@192.0.2.9:443/?sni=a.com&insecure=1#Veiltrium-PL-standby1>"* ]]; check $? 0 "qr: the link is the QR payload"
-check "$(printf '%s\n' "${out}" | grep -c '^QR<')" 6 "qr: one code per link"
+[[ "$out" == *"Hysteria 2: use a pinned"* && "$out" == *"VLESS Reality (Veiltrium-PL-standby1)"* && "$out" == *"TrustTunnel"* ]]; check $? 0 "qr: captions, standby included"
+[[ "$out" != *"QR<hysteria2://"* && "$out" == *"QR<vless://uuid@192.0.2.9:443?security=reality#Veiltrium-PL-standby1>"* ]]; check $? 0 "qr: no unverified HY2"
+check "$(printf '%s\n' "$out" | grep -c '^QR<')" 4 "qr: one code per supported link"
 out="$(qr_show "${TMPD}/anna.txt")"
-[[ "${out}" == *"QR<hysteria2://anna:pw2@"* && "${out}" == *"QR<vless://uuid2@"* && "${out}" == *"QR<tt://CCCC>"* \
+[[ "${out}" != *"QR<hysteria2://"* && "${out}" == *"QR<vless://uuid2@"* && "${out}" == *"QR<tt://CCCC>"* \
    && "${out}" != *"main:pw"* ]]; check $? 0 "qr: an added client gets only its own links"
+printf '%s' 'hysteria2://old?insecure=1' | base64 -w0 > "$TMPD/anna.sub"
+out="$(qr_show "$TMPD/anna.txt")"
+[[ "$out" != *"$(cat "$TMPD/anna.sub")"* ]]; check $? 0 "qr: old mixed subscriptions are never shown"
 : > "${TMPD}/empty.txt"
 ( qr_show "${TMPD}/empty.txt" ) >/dev/null 2>&1; check $? 1 "qr: a file without links fails"
 

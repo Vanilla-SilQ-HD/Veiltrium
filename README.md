@@ -44,6 +44,7 @@ veiltrium qr anna        # QR codes of the client's links in the terminal
 - [Supported systems](#supported-systems)
 - [Using it](#using-it)
 - [Phones and apps](#phones-and-apps)
+  - [QR codes, links and automatic updates](#qr-codes-links-and-automatic-updates)
   - [AmneziaWG and direct RU routing](#amneziawg-and-direct-ru-routing)
 - [Moving to a new server and standby servers](#moving-to-a-new-server-and-standby-servers)
 - [Settings](#settings)
@@ -175,6 +176,10 @@ The installer writes the short command `/usr/local/bin/veiltrium`, which runs th
 | `veiltrium add NAME` | `--add-client NAME` | a new client; prints details, saves `/root/veiltrium/clients/NAME.txt` |
 | `veiltrium remove NAME` | `--remove-client NAME` | revoke a client |
 | `veiltrium show NAME` | `--show-client NAME` | connection details of a client |
+| `veiltrium subscribe NAME FORMAT` | `--subscribe NAME FORMAT` | issue or replace a personal link and QR |
+| `veiltrium subscription NAME` | `--subscription NAME` | show the current subscription |
+| `veiltrium unsubscribe NAME` | `--unsubscribe NAME` | revoke downloads |
+| `veiltrium refresh-feeds` | `--refresh-feeds` | refresh published profiles and check the certificate |
 | `veiltrium qr NAME` | `--qr NAME` | terminal QR codes of the client's links |
 | `veiltrium reset NAME` | `--reset-client NAME` | new credentials, same name |
 | `veiltrium limit NAME ...`, `disable NAME`, `enable NAME` | `--set-client`, `--disable-client`, `--enable-client` | limit, expiry, periodic reset, switch off and on |
@@ -208,11 +213,44 @@ For `main`, look in `/root/veiltrium/client.*`. Added clients use `/root/veiltri
 | File | What it is | For |
 |---|---|---|
 | `.singbox.json` | TUN, DNS over HTTPS through the proxy, automatic Hysteria/Reality selection and direct RU routes when enabled | apps that accept complete sing-box JSON |
-| `.sub` | a base64 subscription: the Hysteria 2 and VLESS links, standby ones included, no TrustTunnel. `--qr NAME` also prints it as a QR code when it fits | apps built on Xray: v2rayNG, v2rayN, Happ. Hysteria 2 support and its pin vary by app there: prefer VLESS Reality |
+| `.sub` | base64 VLESS links for the primary and standby servers, without routing or automatic updates | v2rayNG, v2rayN and Happ with VLESS enabled |
 | `.singbox.full.json` | same selection without RU exclusions | available alongside the split profile |
 | `.awg.conf` | compact full tunnel, also in `veiltrium qr NAME` | AmneziaWG 3.1, one device per client |
 | `.awg.ru.conf` | VPN routes excluding Russian IPv4 and IPv6 allocations and the server endpoint | desktop clients that can handle large route tables |
 | `.tt.toml`, `.tt.ru.toml` | full and direct RU variants with the server certificate embedded | [TrustTunnel CLI](https://github.com/TrustTunnel/TrustTunnelClient/blob/v1.3.0/trusttunnel/README.md) |
+
+### QR codes, links and automatic updates
+
+Open **QR, links and subscriptions** on an active client's card. Use a separate client for each device. Scan the code in the selected app or import the link. Direct connections expose the user's regular IP to the destination and are outside the server's VPN counters.
+
+**Without a domain.** Select one-time VLESS Reality or AmneziaWG 3.1 import in Hiddify. In [Hiddify routing](https://hiddify.com/app/Routing-in-Hiddify-app/), choose Russia once, enable the regional direct rule and destination resolution. These settings affect other profiles in the app. A raw link or QR provides credentials. The app supplies the regional rules. Use `veiltrium qr main` in a terminal. Import again after key changes.
+
+**Automatic updates.** Point a subdomain at the VPS, allow inbound TCP 9443 at the hosting provider and provision a trusted certificate first. The default paths are `fullchain.pem` and `privkey.pem` in `/etc/letsencrypt/live/DOMAIN/`. Use `SUB_CERT` and `SUB_KEY` for custom absolute paths. The key must be owned by root with mode `0600` or `0400`. Your ACME client handles issuance and renewal. The installer checks the trust chain, dates, hostname and key pair. Run as root with your own hostname.
+
+```bash
+SUB_DOMAIN=feeds.example.org SUB_PORT=9443 RU_BYPASS=1 bash veiltrium.sh
+veiltrium subscribe main singbox
+```
+
+| Format | Import behavior |
+|---|---|
+| `singbox` | Confirm the remote profile in a [compatible sing-box client](https://sing-box.sagernet.org/en/docs/clients/general/). It includes Hysteria 2 with [public key verification](https://sing-box.sagernet.org/en/docs/configuration/shared/tls/), available VLESS endpoints and standbys. With `RU_BYPASS=1` and a current list, Russian IPv4 and IPv6 allocations and `.ru`, `.рф` and `.москва` go direct. |
+| `happ` | Paste or scan the HTTPS URL in Happ. The app receives [routing rules](https://www.happ.su/main/ru/dev-docs/routing) with VLESS and applies them on import. The rules use domain suffixes and the app's GeoIP data. |
+| `hiddify`, `hiddify-awg` | Import the [Hiddify link](https://hiddify.com/app/URL-Scheme/) or HTTPS URL. The connection details for VLESS or AmneziaWG update automatically. Select the region once as above. |
+
+`RU_BYPASS=0` disables direct RU rules in the sing-box and Happ feeds. Turn off Hiddify's regional rule separately. The compact QR in standard AmneziaWG clients uses a full tunnel. See the next section for split routing.
+
+**Hysteria 2.** The advanced `hysteria2://` link is for the [official client](https://v2.hysteria.network/docs/advanced/Full-Client-Config/) with `pinSHA256` verification. Some importers accept `insecure=1` while dropping the self-signed certificate pin. Generic QR codes, `.sub`, Happ and Hiddify feeds therefore exclude that URI. Replace older profiles imported from that URI in third-party clients. Use `singbox` for automatic updates with Hysteria 2.
+
+**Updates and revocation.** The suggested interval is one hour. The actual schedule depends on the app and OS. The server checks its TLS certificate and route cache and refreshes published profiles every six hours. If the verified list is over 45 days old, the next sing-box download uses a full tunnel. Offline devices and static files retain their previous configuration.
+
+- `veiltrium subscription main` displays the existing private link and QR. `veiltrium subscribe main FORMAT` replaces the previous link for that device.
+- `veiltrium refresh-feeds` runs the refresh manually. Inspect the listener and timer with `systemctl status veiltrium-feeds.service veiltrium-feeds-refresh.timer`.
+- `veiltrium unsubscribe main` stops downloads. Imported VPN credentials remain valid. After a leak, disable the affected added client and reset its credentials with `veiltrium reset NAME`. Rotating `main` with `VT_RECONFIGURE=1` changes all clients.
+- Disabling, removing or resetting a client revokes its subscription. Re-enabling does not restore it. Changing the subscription host or port, importing a node or rotating all credentials revokes all links.
+- `SUB_DOMAIN=none bash veiltrium.sh` revokes subscriptions, stops the service and closes its port in Veiltrium's firewall. New installs without `SUB_DOMAIN` open no extra port. Reinstalls retain the saved settings.
+
+**Protect the link and QR like a password.** Anyone with the URL can download the device credentials. A dedicated HTTPS service reads published profiles without access to the panel or the token registry. The panel stays on `127.0.0.1`. Avoid external QR generators and proxies or tools that log full request paths. The token registry and subscription certificate stay out of node exports.
 
 ### AmneziaWG and direct RU routing
 
@@ -225,12 +263,12 @@ AWG_ENABLE=1 RU_BYPASS=1 bash veiltrium.sh
 veiltrium status
 ```
 
-Choose the device, application and routing in the panel. Import the new file on each device. Already imported configurations do not update automatically. `AWG_ENABLE=0` stops the service and retains its keys for later use. `RU_BYPASS=0` removes the split variants on the next installer run.
+Choose the device, application and routing in the panel. Import the new file on each device. Imported local files stay unchanged. `AWG_ENABLE=0` stops the service and retains its keys for later use. `RU_BYPASS=0` removes the split variants on the next installer run.
 
-- The sing-box profiles use a dual-stack TUN interface. sing-box checks Russian network allocations and the domain suffixes `.ru`, `.рф` and `.москва`. TrustTunnel CLI uses only IP ranges. Domain exclusions in CLI 1.3.0 could also send unrelated sites on a shared IP directly. Links and base64 subscriptions do not carry routing rules. A router needs its own policy.
+- The sing-box profiles use a dual-stack TUN interface. sing-box checks Russian network allocations and the domain suffixes `.ru`, `.рф` and `.москва`. TrustTunnel CLI uses only IP ranges. Domain exclusions in CLI 1.3.0 could also send unrelated sites on a shared IP directly. Plain protocol links and `.sub` files do not carry routing rules. A router needs its own policy.
 - AmneziaWG routes by IP only. The large profile can exceed mobile route limits. Use the compact file or QR and, if supported, import `/root/veiltrium/ru-ip-list.json` as [site exclusions in AmneziaVPN](https://docs.amnezia.org/documentation/instructions/vpn-split-tunneling/). The separate list covers IPv4 only.
 - [RIPEstat](https://data.stat.ripe.net/docs/data-api/api-endpoints/country-resource-list) records resource allocation. Physical location and CDN routing can differ. Direct connections expose your normal IP to the destination and are outside the server’s traffic counters and quotas. DNS, local networks and application-specific settings may follow different rules.
-- The installer refreshes the snapshot on a run after seven days. It accepts a new snapshot up to 14 days old, checks prefix ranges and size, and uses a validated cached copy for up to 45 days if the service is unreachable. The lookup runs alongside service setup. If there is no usable snapshot and the request times out or the service fails temporarily, it retries once after two seconds. Without a verified list, new profiles use a full tunnel. The panel shows the date. Reimport to apply a refresh.
+- The installer refreshes the snapshot on a run after seven days. It accepts a new snapshot up to 14 days old, checks prefix ranges and size, and uses a validated cached copy for up to 45 days if the service is unreachable. The lookup runs alongside service setup. If there is no usable snapshot and the request times out or the service fails temporarily, it retries once after two seconds. Without a verified list, new profiles use a full tunnel. The panel shows the date. Reimport to refresh a local file.
 
 - If the connection degrades after a few minutes in VPN (TUN) mode on a phone, try the app's proxy mode or turn off sniffing.
 - For Reality keep `fp=chrome`, do not enable TCP Fast Open, do not use `fp=random`.
@@ -279,7 +317,7 @@ For automatic failover in sing-box, deploy the second VPS from an export. Set `S
 - Without a terminal give the passphrase in `VT_EXPORT_PASSPHRASE` / `VT_IMPORT_PASSPHRASE` (the script removes it from its environment at once).
 - The import checks the file name by name (regular files from the fixed list only, sizes, SHA-256 manifest, the exact format of every state file, certificate and key pairs) before it places anything. It runs only on a server with no node, or with the same node (a standby copy being refreshed); a different node is refused.
 - A fresh server gets a new panel password and detects the country for its label. The installer keeps the exported protocol ports. Reserve manual `REALITY_PORT`, `TT_PORT` or `AWG_PORT` changes for a move. Keep the ports identical on a standby.
-- `STANDBY_HOSTS` stores up to three comma-separated public IPv4 addresses. Use `none` to clear the list. The client file contains separate Hysteria 2, VLESS and TrustTunnel links. The subscription includes Hysteria 2 and VLESS. Refresh the standby copy after changing clients or keys.
+- `STANDBY_HOSTS` stores up to three comma-separated public IPv4 addresses. Use `none` to clear the list. The client file contains separate Hysteria 2, VLESS and TrustTunnel links. The sing-box feed includes Hysteria 2 and VLESS. The `.sub` file contains VLESS only. Refresh the standby copy after changing clients or keys.
 
 </details>
 
@@ -335,6 +373,8 @@ Optional settings are environment variables written before the command: `VAR=val
 | `RU_BYPASS` | `1` on new nodes | `0` uses a full tunnel. Saved per node. |
 | `REALITY_FP` | `chrome` | TLS client fingerprint in the VLESS link |
 | `PUBLIC_IP` | detected | server address for the links (behind NAT) |
+| `SUB_DOMAIN`, `SUB_PORT` | off, `9443` | HTTPS subscription hostname and port, `none` revokes all links |
+| `SUB_CERT`, `SUB_KEY` | Let’s Encrypt paths | certificate chain and key, only paths are saved |
 | `PANEL_ENABLE`, `PANEL_PORT` | `1`, `2096` | `0` turns the web panel off; the panel's port on `127.0.0.1` (saved) |
 | `PANEL_VPN` | `1` | `0`: the panel through the SSH tunnel only, no admin VLESS profile (saved) |
 | `GLOBALPING` | `1` | `0` turns off the check from Russian networks (it sends the server's address to Globalping); saved |
@@ -354,7 +394,7 @@ Optional settings are environment variables written before the command: `VAR=val
 
 ## Security model
 
-- **Firewall (nftables, `inet veiltrium` table).** Only SSH and the enabled protocol ports, including the AmneziaWG UDP port, are reachable from outside. SSH is rate-limited. Networks on the scanner list can reach only SSH. The list refreshes weekly. Other tables, including fail2ban, are preserved.
+- **Firewall (nftables, `inet veiltrium` table).** SSH and the enabled protocol ports, including the AmneziaWG UDP port, are reachable from outside. Setting `SUB_DOMAIN` also opens the HTTPS subscription port. SSH is rate-limited. The scanner list applies to the VPN ports. The list refreshes weekly. Other tables, including fail2ban, are preserved.
 - **Egress isolation.** The proxy users cannot connect to server addresses, private ranges or SMTP port 25. An unprivileged user runs the AmneziaWG service. A short privileged step creates the interface. Forwarding is restricted to the configured uplinks and blocks access to the host, other peers and private networks.
 - **SSH.** Hardened (`MaxAuthTries`, `LoginGraceTime`, `MaxStartups`, verbose logging) **without** disabling password or root login. This is by design; brute force is handled by nftables limits, fail2ban and OpenSSH `PerSourcePenalties`.
 - **Updates.** Unattended security upgrades with a nightly reboot window. `needrestart` is told never to restart the proxies, so a library update does not drop clients.

@@ -369,8 +369,8 @@ bundle_check() {   # $1 = what, $2 = expected standby count
         jq -e --argjson n "$2" '(.outbounds | map(select(.type == "hysteria2" or .type == "vless")) | length) == 2 * ($n + 1)' "$W/prof-$n.json" > /dev/null \
             || fail "$1: $n profile has the wrong outbounds"
         b="$(sudo cat "$f.sub")"
-        test "$(printf '%s' "$b" | base64 -d | grep -c -E '^(hysteria2|vless)://')" = $(( 2 * ($2 + 1) )) || fail "$1: $n subscription has the wrong links"
-        test "$(printf '%s' "$b" | base64 -d | grep -c '^tt://' || true)" = 0 || fail "$1: $n subscription carries a TrustTunnel link"
+        test "$(printf '%s' "$b" | base64 -d | grep -c '^vless://')" = $(( $2 + 1 )) || fail "$1: $n subscription has the wrong links"
+        test "$(printf '%s' "$b" | base64 -d | grep -c -E '^(tt|hysteria2)://' || true)" = 0 || fail "$1: $n subscription carries a non-VLESS link"
     done
     sudo bash ./veiltrium.sh --show-client carol --json - 2>/dev/null | jq -e '.subscription_base64 != null and (.singbox_profile.outbounds | length) > 3' > /dev/null \
         || fail "$1: carol JSON lacks the subscription or the profile"

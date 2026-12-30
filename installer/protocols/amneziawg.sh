@@ -31,7 +31,7 @@ node_tool() {
 }
 
 prepare_node() {
-    if [[ "${AWG_ENABLE}" == 0 && ! -e "${AWG_STATE}" && "${RU_BYPASS}" == 0 ]]; then return 0; fi
+    if [[ "${AWG_ENABLE}" == 0 && ! -e "${AWG_STATE}" && "${RU_BYPASS}" == 0 && "$SUB_ACTIVE" == 0 ]]; then return 0; fi
     node_tool
     install -d -m 755 "${PANEL_LIB}"
 }

@@ -46,7 +46,7 @@ test('wizard offers only available formats and treats disabled clients as unavai
   assert.deepEqual(JSON.parse(setupPayload('awg', c)), c.hysteria2.awg_group);
   assert.deepEqual(JSON.parse(setupPayload('singbox', c)), c.singbox_profile);
   assert.deepEqual(setupChoices('ios', { ...c, state: 'disabled' }), []);
-  assert.deepEqual(setupChoices('windows', { ...c, vless: null }), ['singbox', 'hy2']);
+  assert.deepEqual(setupChoices('windows', { ...c, vless: null }), ['singbox']);
 });
 
 test('AWG Manager is a router group, AmneziaWG is an independent VPN with two routing modes', () => {
