@@ -42,7 +42,7 @@ func (s feedSnapshot) content(now time.Time) string {
 	return s.Body
 }
 
-func feedHandler(dir, authority string) http.Handler {
+func feedHandler(dir, authority string, expires time.Time) http.Handler {
 	// Bound simultaneous reads of large route lists on small VPS instances.
 	slots := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +52,9 @@ func feedHandler(dir, authority string) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		fail := func() { http.Error(w, "Not found", http.StatusNotFound) }
-		if r.Method != http.MethodGet || r.TLS == nil || !strings.EqualFold(r.Host, authority) ||
+		// Even an existing connection must stop receiving profiles at expiry.
+		now := time.Now()
+		if !now.Before(expires) || r.Method != http.MethodGet || r.TLS == nil || !strings.EqualFold(r.Host, authority) ||
 			!feedPath.MatchString(r.RequestURI) || r.ContentLength != 0 {
 			fail()
 			return
@@ -85,7 +87,7 @@ func feedHandler(dir, authority string) http.Handler {
 			fail()
 			return
 		}
-		body := s.content(time.Now())
+		body := s.content(now)
 		if body == "" {
 			fail()
 			return
@@ -114,6 +116,7 @@ func feedCertificate(host, cert, key string) (tls.Certificate, error) {
 	if err != nil {
 		return pair, err
 	}
+	pair.Leaf = leaf
 	chain := x509.NewCertPool()
 	for _, raw := range pair.Certificate[1:] {
 		ca, err := x509.ParseCertificate(raw)
@@ -139,10 +142,18 @@ func serveFeeds(host, port string) error {
 	}
 	addr := net.JoinHostPort(host, port)
 	srv := http.Server{
-		Addr: ":" + port, Handler: feedHandler(feedDir, addr),
+		Addr: ":" + port, Handler: feedHandler(feedDir, addr, pair.Leaf.NotAfter),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0),
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}},
 	}
-	return srv.ListenAndServeTLS("", "")
+	network := "tcp"
+	if net.ParseIP(host).To4() != nil {
+		network = "tcp4"
+	}
+	listener, err := net.Listen(network, srv.Addr)
+	if err != nil {
+		return err
+	}
+	return srv.ServeTLS(listener, "", "")
 }

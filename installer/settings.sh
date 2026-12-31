@@ -9,13 +9,14 @@
 #  Generated from installer/modules.txt by tools/build-installer.py.
 #  New supported nodes try AmneziaWG and offer direct RU profiles. Use
 #  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
-#  Set SUB_DOMAIN only with a trusted TLS certificate to enable subscriptions.
+#  SUB_DOMAIN=auto accepts Let's Encrypt terms for automatic IPv4 subscriptions.
+#  Set SUB_DOMAIN=none to skip them, or supply a domain and trusted TLS pair.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
 #  kept; HY2_RECONFIGURE and HY2_AUTO_REBOOT still work as old names.
 #
-#  One run as root, no questions asked:
+#  One run as root (first interactive install offers optional subscriptions):
 #    1. upgrades the system and enables automatic security updates;
 #    2. hardens SSH WITHOUT disabling password login;
 #    3. opens SSH, proxy ports and an optional subscription port with nftables;
@@ -250,10 +251,11 @@ SUB_PORT="${SUB_PORT:-}"
 SUB_CERT="${SUB_CERT:-}"
 SUB_KEY="${SUB_KEY:-}"
 SUB_CONFIG="${SCANNER_DIR}/feeds.conf"
+SUB_ACME="${SCANNER_DIR}/feeds-acme"
 SUB_GRANTS="${SCANNER_DIR}/feeds"
 SUB_DIR="/var/lib/veiltrium-feeds"
 SUB_GROUP=veiltrium-feeds
-SUB_ACTIVE=0
+SUB_ACTIVE=0; SUB_AUTO=0; SUB_FIRST=0; SUB_SAVED=""; SUB_FIXED=""; SUB_READY=0; FEED_CREATED=0
 AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
 AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
 RU_READY=0; RU_DATE=""

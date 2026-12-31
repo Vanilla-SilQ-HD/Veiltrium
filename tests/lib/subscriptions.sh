@@ -1,8 +1,10 @@
+# shellcheck shell=bash
 # Subscription integration with the synthetic node created in unit-routing.sh.
 # All secrets stay in TMPD. No network or systemd instance is required.
 (
     systemctl() { [[ "$*" == "is-active --quiet veiltrium-feeds.service" ]]; }
     SUB_CONFIG="$TMPD/feeds.conf"; SUB_GRANTS="$TMPD/grants"; SUB_DIR="$TMPD/feeds"
+    SUB_ACME="$TMPD/feeds-acme"
     SUB_GROUP="$(id -gn)"
     mkdir "$SUB_GRANTS" "$SUB_DIR"
     SUB_DOMAIN=""; SUB_PORT=""; SUB_CERT=""; SUB_KEY=""
@@ -11,6 +13,131 @@
     for bad in localhost 'a.example:12' '../example' 'test.example/path' 'test.example%p'; do
         if ( SUB_DOMAIN="$bad"; feed_config ) >/dev/null 2>&1; then exit 1; fi
     done
+    # No prompt or implicit consent on pipes. Standalone numeric names and
+    # a mix of operator-supplied keys with managed keys are ambiguous.
+    NODE_IMPORT_FILE=""
+    feed_offer <<<yes
+    [[ -z "$SUB_DOMAIN" ]]
+    # Simulate the real terminal descriptors. No other input should accept
+    # the subscriber agreement, and an update must never ask again.
+    if command -v script >/dev/null; then
+        cat > "$TMPD/offer-check.sh" <<'EOF'
+source ./veiltrium.sh
+exec 7>&1
+unset DEBIAN_FRONTEND VT_YES
+old_layout_present() { return 1; }
+NODE_IMPORT_FILE=""; SUB_DOMAIN=""; SUB_PORT=""; SUB_CERT=""; SUB_KEY=""
+SUB_CONFIG=/dev/null; HY2_STATE="$PREVIOUS"; XRAY_STATE=/dev/null; TT_STATE=/dev/null
+feed_offer
+[[ "$SUB_DOMAIN" == "$EXPECT" ]]
+EOF
+        check_offer() {
+            printf '%s\n' "$1" | PREVIOUS="$2" EXPECT="$3" CHECK="$TMPD/offer-check.sh" \
+                script -qec 'bash "$CHECK"' /dev/null > "$TMPD/offer"
+        }
+        check_offer y /dev/null auto
+        grep -Fq 'https://letsencrypt.org/repository/' "$TMPD/offer"
+        check_offer '' /dev/null ''
+        check_offer n /dev/null ''
+        check_offer yes ./veiltrium.sh ''
+        if grep -Fq 'Enable automatic subscriptions' "$TMPD/offer"; then exit 1; fi
+    fi
+    if ( SUB_DOMAIN=192.0.2.1; feed_config ) 2>/dev/null; then exit 1; fi
+    if ( SUB_DOMAIN=auto; SUB_CERT=/tmp/other; feed_config ) 2>/dev/null; then exit 1; fi
+    if ( SUB_DOMAIN=auto; SUB_KEY=/tmp/other; feed_config ) 2>/dev/null; then exit 1; fi
+    (
+        SUB_DOMAIN=auto
+        feed_config
+        [[ "$SUB_AUTO:$SUB_ACTIVE:$SUB_FIRST:$SUB_PORT:$SUB_FIXED" == 1:1:1:9443: ]]
+        [[ "$SUB_CERT" == "$SUB_ACME/tls.pem" && "$SUB_CERT" == "$SUB_KEY" ]]
+        PUBLIC_IP=10.10.0.2
+        feed_prepare_auto >/dev/null
+        [[ "$SUB_ACTIVE:$SUB_AUTO:$SUB_FIRST" == 0:0:0 ]]
+    )
+    (
+        SUB_DOMAIN=auto; SUB_PORT=19001
+        feed_config
+        [[ "$SUB_AUTO:$SUB_PORT:$SUB_FIXED" == 1:19001:1 ]]
+    )
+    for bad in 'auto 9443 localhost' 'auto 9443 10.1.1.1' 'auto 9443 203.0.113.1 key' 'auto 80 203.0.113.1'; do
+        if ( SUB_CONFIG="$TMPD/bad.conf"; echo "$bad" > "$SUB_CONFIG"; feed_config ) 2>/dev/null; then exit 1; fi
+    done
+    (
+        SUB_CONFIG="$TMPD/auto.conf"; SCANNER_DIR="$TMPD"
+        mkdir -m 700 "$SUB_ACME"
+        printf 'auto 19443 %s\n' "$PUBLIC_IP" > "$SUB_CONFIG"
+        feed_config
+        [[ "$SUB_AUTO:$SUB_ACTIVE:$SUB_FIRST:$SUB_FIXED:$FEED_MOVE" == 1:1:0:1:0 ]]
+        [[ "$SUB_DOMAIN:$SUB_PORT" == "$PUBLIC_IP:19443" ]]
+        ( SUB_DOMAIN=none; feed_config; [[ "$SUB_AUTO:$SUB_ACTIVE" == 0:0 ]] )
+        ( SUB_DOMAIN=manual.example.org; SUB_CERT=""; SUB_KEY=""; feed_config
+          [[ "$SUB_AUTO:$FEED_MOVE" == 0:1 && "$SUB_KEY" == /etc/letsencrypt/live/manual.example.org/privkey.pem ]] )
+        ( SUB_DOMAIN=""; SUB_CERT=""; SUB_KEY=""; SUB_PORT=19444; feed_config; [[ "$FEED_MOVE" == 1 ]] )
+        ( PUBLIC_IP=203.0.113.8; install() { :; }; feed_prepare_auto >/dev/null
+          [[ "$FEED_MOVE" == 1 && "$SUB_DOMAIN" == "$PUBLIC_IP" && ! -s "$SUB_ACME/ports.nft" ]] )
+        AWG_ACTIVE=0; TT_ENABLE=0; SCANNER_BLOCK=0; SSH_SET=22; HY2_UID=12345; DNS_RULES=""
+        firewall_text 0 > "$TMPD/auto.nft"
+        grep -Fq 'meta nfproto ipv4 tcp dport @acme_http accept' "$TMPD/auto.nft"
+        grep -Fq 'meta nfproto ipv4 tcp dport @feed_https accept' "$TMPD/auto.nft"
+        if grep -Eq 'tcp dport (80|19443) accept' "$TMPD/auto.nft"; then exit 1; fi
+        if nft_conf_strip < "$TMPD/auto.nft" | grep -q 'ports.nft'; then exit 1; fi
+        # Simulate a blocked HTTP port, then recovery. No system service or
+        # certificate authority may be contacted by this test.
+        NODE_BIN=mock_acme
+        mock_acme() { [[ "$1" == feed-check || -s "$SUB_CERT" ]]; }
+        nft() { printf '%s\n' "$*" >>"$TMPD/ip-nft.calls"; }
+        systemctl() { printf '%s\n' "$*" >>"$TMPD/ip-unit.calls"; }
+        feed_check_tls() { [[ -s "$SUB_KEY" ]]; }
+        feed_reload_tls() { [[ -s "$SUB_CERT" ]]; }
+        write_if_changed "$SUB_ACME/first" main
+        feed_activate >/dev/null
+        [[ "$SUB_READY" == 0 && ! -s "$SUB_ACME/ports.nft" && ! -e "$SUB_GRANTS/main" ]]
+        grep -q '^flush set inet veiltrium feed_https$' "$TMPD/ip-nft.calls"
+        feed_status main | jq -e '.managed_ipv4 and .port==19443 and (.ready|not)' >/dev/null
+        if (feed_command main subscribe singbox) >/dev/null 2>&1; then exit 1; fi
+        printf 'synthetic\n' > "$SUB_CERT"
+        feed_activate
+        [[ "$SUB_READY" == 1 && "$(< "$SUB_ACME/ports.nft")" == 'elements = { 19443 }' ]]
+        grep -Fq 'add element inet veiltrium feed_https { 19443 }' "$TMPD/ip-nft.calls"
+        RU_READY=0; R_SITE=""; R_UUID=""; R_PUB=""; R_SID=""; TT_URL=""; T_USER=""
+        feed_bootstrap
+        feed_load main
+        [[ "$FEED_CREATED" == 1 && "$FEED_KIND" == singbox && ! -e "$SUB_ACME/first" && -s "$FEED_FILE" ]]
+        jq -e --arg ip "$PUBLIC_IP" '
+            (.body|fromjson|.route.rules|map(select(has("ip_cidr")))) ==
+                [{network:"tcp",ip_cidr:[($ip+"/32")],port:19443,outbound:"direct"}]' "$FEED_FILE" >/dev/null
+        (
+            RU_READY=1; RU_DATE="$(date -u +%F)"
+            feed_render main singbox
+            jq -e --arg ip "$PUBLIC_IP" '
+                [.body,.fallback]|all(fromjson|.route.rules|any(
+                    .network=="tcp" and .ip_cidr==[($ip+"/32")] and .port==19443 and .outbound=="direct"))' \
+                "$TMPD/feed.json" >/dev/null
+        )
+        jq -e '.body|fromjson|any(.outbounds[]; .type=="hysteria2" and .tls.insecure==false)' "$FEED_FILE" >/dev/null
+        MODE=subscription; JSON_OUT="$TMPD/ip-link.json"
+        feed_command main subscription ""
+        jq -e --arg ip "$PUBLIC_IP" '.url|startswith("https://"+$ip+":19443/s/")' "$JSON_OUT" >/dev/null
+        cp "$JSON_OUT" "$TMPD/original-link"
+        (
+            feed_reload_tls() { return 1; }
+            feed_activate >/dev/null
+            [[ "$SUB_READY" == 0 && ! -s "$SUB_ACME/ports.nft" && -s "$SUB_GRANTS/main" ]]
+            grep -q '^disable --now veiltrium-feeds.service$' "$TMPD/ip-unit.calls"
+        )
+        feed_activate; feed_refresh_all; feed_bootstrap; feed_command main subscription ""
+        cmp "$JSON_OUT" "$TMPD/original-link"
+        if grep -Fq "$FEED_TOKEN" "$TMPD/ip-nft.calls" "$TMPD/ip-unit.calls" "$SUB_CONFIG"; then exit 1; fi
+        feed_command main unsubscribe ""
+        feed_bootstrap; feed_refresh_all
+        [[ ! -e "$SUB_GRANTS/main" ]]
+        write_if_changed "$SUB_ACME/first" main
+        feed_drop main; feed_bootstrap
+        [[ ! -e "$SUB_GRANTS/main" && ! -e "$SUB_ACME/first" ]]
+        for file in feeds-acme/account.pem feeds-acme/tls.pem feeds.conf feeds/main; do
+            if export_name_ok "veiltrium/$file"; then exit 1; fi
+        done
+    )
     SUB_DOMAIN=SUB.example.org
     feed_config
     [[ "$SUB_ACTIVE" == 1 && "$SUB_DOMAIN" == sub.example.org && "$SUB_PORT" == 9443 && "$SUB_KEY" == /etc/letsencrypt/live/sub.example.org/privkey.pem ]]

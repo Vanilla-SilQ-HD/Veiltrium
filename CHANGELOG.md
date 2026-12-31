@@ -11,6 +11,12 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## Unreleased
+
+- Enable subscriptions without a domain on a stable public IPv4. Confirm the Let’s Encrypt prompt on first install or set `SUB_DOMAIN=auto`. Allow inbound TCP 80 and the HTTPS port (default 9443). Certificate Transparency logs include the IP.
+- The installer issues a private QR code and URL for `main`. sing-box fetches updates directly on the subscription IP and TCP port. Remove old URLs on every device before moving to another IP, then issue new links.
+- A timer checks the certificate every six hours. The VPN remains available if issuance is delayed. Fixed installation with Reality and TrustTunnel disabled.
+
 ## [2026-12-30.1] - 2026-12-30
 
 Panel and node 0.3.0
@@ -313,6 +319,10 @@ blocking and transactional changes with automatic rollback.
 ## Web panel
 
 The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
+
+### Unreleased
+
+- The panel shows IP subscription readiness and the HTTPS port. The node helper handles HTTP-01 validation and renews the certificate while preserving private URLs.
 
 ### [0.3.0] - 2026-12-30
 - The panel provides quick QR import and subscription creation, replacement and revocation without exposing the token in normal client responses.

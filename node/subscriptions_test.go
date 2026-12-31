@@ -30,7 +30,18 @@ func TestSubscriptionHTTPS(t *testing.T) {
 		}
 	}
 	write(feedSnapshot{Format: "singbox", Body: body})
-	handler := feedHandler(dir, authority)
+	expired := feedHandler(dir, authority, time.Now().Add(-time.Second))
+	handler := feedHandler(dir, authority, time.Now().Add(time.Hour))
+	tlsReq := httptest.NewRequest(http.MethodGet, "https://"+authority+path, nil)
+	tlsReq.RequestURI = path
+	live := httptest.NewRecorder()
+	handler.ServeHTTP(live, tlsReq)
+	stale := httptest.NewRecorder()
+	expired.ServeHTTP(stale, tlsReq)
+	if live.Code != http.StatusOK || live.Body.String() != body ||
+		stale.Code != http.StatusNotFound || strings.Contains(stale.Body.String(), body) {
+		t.Fatal("did not stop profile delivery at certificate expiry")
+	}
 	srv := httptest.NewTLSServer(handler)
 	defer srv.Close()
 	get := func(method, url, host string, status int, want string) {

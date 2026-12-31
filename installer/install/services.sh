@@ -44,7 +44,11 @@ if [[ -z "${PUBLIC_IP}" ]]; then
     is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
 fi
 prepare_node
-if (( SUB_ACTIVE )); then feed_check_tls "$NODE_TOOL"; fi
+if (( SUB_AUTO )); then
+    feed_prepare_auto
+elif (( SUB_ACTIVE )); then
+    feed_check_tls "$NODE_TOOL"
+fi
 if (( FEED_MOVE )); then feed_clear; fi
 prepare_awg
 start_ru_routes

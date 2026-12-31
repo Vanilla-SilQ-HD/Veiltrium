@@ -123,7 +123,7 @@ qr_show() {
         printf '\nHysteria 2: use a pinned sing-box profile. Generic QR readers may discard pinSHA256.\n'
     fi
     if (( SUB_ACTIVE )); then
-        printf 'Use veiltrium subscribe NAME singbox for a personal QR with automatic updates.\n'
+        printf 'Show the current QR with veiltrium subscription NAME. Issue or replace with veiltrium subscribe NAME singbox.\n'
     fi
     (( n || hy2 || AWG_ACTIVE )) || die "no links found in ${file}."
     printf 'Hiddify: for direct RU traffic, choose Russia and enable its regional direct rule once. Sites see your IP.\n'
