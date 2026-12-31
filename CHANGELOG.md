@@ -320,9 +320,9 @@ blocking and transactional changes with automatic rollback.
 
 The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
 
-### Unreleased
-
-- The panel shows IP subscription readiness and the HTTPS port. The node helper handles HTTP-01 validation and renews the certificate while preserving private URLs.
+### [0.4.0] - 2026-12-31
+- The panel shows whether HTTPS subscriptions are ready on the server’s public IPv4, which port to allow and how to retry setup.
+- The node obtains and renews short-lived Let’s Encrypt certificates for IPv4 using HTTP-01. Renewal preserves existing subscription URLs. A failed renewal keeps the valid certificate in use. Profile delivery stops when it expires.
 
 ### [0.3.0] - 2026-12-30
 - The panel provides quick QR import and subscription creation, replacement and revocation without exposing the token in normal client responses.
