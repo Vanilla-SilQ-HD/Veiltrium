@@ -1,6 +1,6 @@
 # ---- Updates ----------------------------------------------------------------
 UPD_REPO="Vanilla-SilQ-HD/Veiltrium"
-UPD_TAG=""; UPD_ERR=""; UPD_DIR="/root"
+UPD_TAG=""; UPD_FILE=""; UPD_ERR=""; UPD_DIR="/root"
 # PEM public key for release signatures. The private key belongs only in GitHub Secrets.
 UPDATE_PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----
 MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAqQ5wJ38n7SovPXIXsdv2
@@ -27,32 +27,63 @@ ver_key() {
 }
 ver_to_tag() { local vs="${1#v}"; printf 'v%s' "${vs//-/.}"; }
 
-# Installer release tags (vYYYY.MM.DD[.N]) found in an atom feed or the tags API (stdin); one per line.
-update_tags_from_text() {
-    { grep -oE '(/tag/|"name": ?")v[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]{1,3})?"' || true; } | sed -E 's/.*(v[0-9.]+)"$/\1/'
-    return 0
+# A tag starts release CI. Only published installer releases with all three uploads qualify.
+update_candidates() {
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 \
+        --connect-timeout 10 --max-time 30 --max-filesize 2000000 \
+        "https://api.github.com/repos/${UPD_REPO}/releases?per_page=100" |
+        jq -rs '
+            select(length == 1 and (.[0] | type == "array")) | .[0][]
+            | select(.draft == false and .prerelease == false and (.published_at | strings | length > 0))
+            | select(.assets | type == "array")
+            | select((["veiltrium.sh", "veiltrium.sh.sig", "SHA256SUMS"] -
+                [.assets[] | select(.state == "uploaded" and (.size | numbers | . > 0)) | .name]) == [])
+            | .tag_name | strings | select(test("^v[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}(\\.[0-9]{1,3})?\\z"))
+        ' | sort -Vru
 }
-update_max_tag() {   # tags on stdin -> the newest
-    local t k best="" bk=-1
-    while read -r t; do
-        k="$(ver_key "${t}")" || continue
-        if (( k > bk )); then bk="${k}"; best="${t}"; fi
+
+# GitHub can list an upload before its public download URL works.
+update_download() {
+    local tag="$1" name limit code
+    for name in SHA256SUMS veiltrium.sh.sig veiltrium.sh; do
+        limit=65536
+        if [[ "${name}" == veiltrium.sh ]]; then limit=5000000; fi
+        if ! code="$(curl -q -fsL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 \
+                --connect-timeout 10 --max-time 120 --max-filesize "${limit}" \
+                -o "${TMPD}/${name}" -w '%{http_code}' \
+                "https://github.com/${UPD_REPO}/releases/download/${tag}/${name}")"; then
+            if [[ "${code}" == 404 || "${code}" == 410 ]]; then return 1; fi
+            die "could not download ${name} for ${tag} from GitHub (HTTP ${code})."
+        fi
+        [[ "${code}" == 200 && -s "${TMPD}/${name}" ]] || return 1
     done
-    printf '%s' "${best}"
-    return 0
+    # Match the release workflow exactly. Never interpret paths supplied by the manifest.
+    (cd -- "${TMPD}" && sha256sum veiltrium.sh veiltrium.sh.sig | cmp -s - SHA256SUMS) ||
+        die "refusing to update: SHA256SUMS does not match the files for ${tag}."
+    update_verify "${TMPD}/veiltrium.sh" "${tag}" "${TMPD}/veiltrium.sh.sig" ||
+        die "refusing to update: ${UPD_ERR}."
 }
-# Sets UPD_TAG to the newest release tag; fails if no source answers.
+
+# Both commands use the same verified file. The EXIT trap removes the private staging directory.
 update_latest() {
-    local src txt tag
-    UPD_TAG=""
-    for src in "https://github.com/${UPD_REPO}/releases.atom" "https://github.com/${UPD_REPO}/tags.atom" \
-               "https://api.github.com/repos/${UPD_REPO}/tags?per_page=100"; do
-        txt="$(curl -fsSL --proto '=https' --tlsv1.2 --retry 2 --connect-timeout 10 --max-time 30 --max-filesize 2000000 "${src}" 2>/dev/null || true)"
-        tag="$(printf '%s\n' "${txt}" | update_tags_from_text | update_max_tag)"
-        if [[ -n "${tag}" ]]; then UPD_TAG="${tag}"; return 0; fi
-    done
-    return 1
+    local candidates tag current
+    UPD_TAG=""; UPD_FILE=""
+    command -v jq >/dev/null || die "jq is required to check GitHub releases."
+    candidates="$(update_candidates)" || die "could not read published releases of ${UPD_REPO} from GitHub."
+    current="$(ver_key "${SCRIPT_VERSION}")"
+    while read -r tag; do
+        [[ -n "${tag}" ]] || continue
+        if (( $(ver_key "${tag}") > current )); then
+            if [[ -z "${TMPD}" ]]; then TMPD="$(mktemp -d "$1/veiltrium-release.XXXXXXXX")"; fi
+            update_download "${tag}" || continue
+            UPD_FILE="${TMPD}/veiltrium.sh"
+        fi
+        UPD_TAG="${tag}"
+        return 0
+    done <<< "${candidates}"
+    die "no complete installer release of ${UPD_REPO} is available on GitHub."
 }
+
 # $1 = a downloaded script, $2 = its release tag, $3 = its detached OpenSSL signature.
 update_verify() {
     local f="$1" tag="$2" sig="$3" line v
@@ -82,11 +113,10 @@ update_verify() {
 }
 
 update_check_main() {
-    local cur_key new_key state="up_to_date"
+    local state="up_to_date"
     if [[ "${JSON_OUT}" == "-" ]]; then exec 8>&1 1>&2; fi
-    update_latest || die "could not read the latest release of ${UPD_REPO} from GitHub (no network?)."
-    cur_key="$(ver_key "${SCRIPT_VERSION}")"; new_key="$(ver_key "${UPD_TAG}")"
-    if (( new_key > cur_key )); then
+    update_latest "${TMPDIR:-/tmp}"
+    if [[ -n "${UPD_FILE}" ]]; then
         state="update_available"
         printf 'New version %s available (installed: %s): run veiltrium --update (or bash %s --update)\n' "${UPD_TAG#v}" "${SCRIPT_VERSION}" "$0"
     else
@@ -100,27 +130,12 @@ update_check_main() {
 }
 
 update_main() {
-    local f old ans="" cur_key new_key
-    update_latest || die "could not read the latest release of ${UPD_REPO} from GitHub (no network?)."
-    cur_key="$(ver_key "${SCRIPT_VERSION}")"; new_key="$(ver_key "${UPD_TAG}")"
-    if (( new_key <= cur_key )); then
+    local f old ans=""
+    update_latest "${UPD_DIR}"
+    if [[ -z "${UPD_FILE}" ]]; then
         printf 'Up to date (%s; latest release %s). Nothing to do.\n' "${SCRIPT_VERSION}" "${UPD_TAG#v}"
         return 0
     fi
-    for old in "${UPD_DIR}"/veiltrium-update.*; do
-        if [[ -f "${old}" && "$(readlink -f -- "${old}")" != "$(readlink -f -- "$0" 2>/dev/null || true)" ]]; then rm -f -- "${old}"; fi
-    done
-    f="$(mktemp --suffix=.sh "${UPD_DIR}/veiltrium-update.XXXXXX")"
-    chmod 700 "${f}"
-    if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 120 --max-filesize 5000000 \
-            -o "${f}" "https://github.com/${UPD_REPO}/releases/download/${UPD_TAG}/veiltrium.sh"; then
-        rm -f -- "${f}"; die "could not download veiltrium.sh ${UPD_TAG} from GitHub."
-    fi
-    if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 60 --max-filesize 65536 \
-            -o "${f}.sig" "https://github.com/${UPD_REPO}/releases/download/${UPD_TAG}/veiltrium.sh.sig"; then
-        rm -f -- "${f}" "${f}.sig"; die "could not download the detached signature of veiltrium.sh ${UPD_TAG}."
-    fi
-    if ! update_verify "${f}" "${UPD_TAG}" "${f}.sig"; then rm -f -- "${f}" "${f}.sig"; die "refusing to update: ${UPD_ERR}."; fi
     printf 'Veiltrium %s -> %s (https://github.com/%s/releases/tag/%s)\n' "${SCRIPT_VERSION}" "${UPD_TAG#v}" "${UPD_REPO}" "${UPD_TAG}"
     printf 'The new script runs as a normal install: it keeps your keys, passwords and clients.\n'
     printf 'Trust: the OpenSSL signature of the release, verified with the public key pinned in this installer.\n'
@@ -128,10 +143,17 @@ update_main() {
         printf 'Type yes to continue: ' >&2
         read -r ans < /dev/tty 2>/dev/null || ans=""
         if [[ "${ans}" != "yes" ]]; then
-            rm -f -- "${f}" "${f}.sig"
             printf 'Cancelled (to run without a question: VT_YES=1).\n'
             return 0
         fi
     fi
+    for old in "${UPD_DIR}"/veiltrium-update.*; do
+        if [[ -f "${old}" && "$(readlink -f -- "${old}")" != "$(readlink -f -- "$0" 2>/dev/null || true)" ]]; then rm -f -- "${old}"; fi
+    done
+    f="$(mktemp --suffix=.sh "${UPD_DIR}/veiltrium-update.XXXXXX")"
+    chmod 700 "${UPD_FILE}"
+    mv -fT -- "${UPD_FILE}" "${f}"
+    rm -rf -- "${TMPD}"
+    TMPD=""
     exec bash "${f}"
 }

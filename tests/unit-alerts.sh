@@ -163,13 +163,6 @@ check "$(cmpv 2026-11-01 v2026.10.31.9)" newer "newer than the latest tag"
 check "$(cmpv 2026-10-09.1 v2026.10.09.1)" same "leading zeros are not octal"
 check "$(cmpv bad v2026.10.20)" bad "not a version"
 check "$(ver_to_tag 2026-10-20.2)" "v2026.10.20.2" "version to tag"
-atom='<link rel="alternate" href="https://github.com/X/Y/releases/tag/v2026.10.13"/>
-<link href="https://github.com/X/Y/releases/tag/panel-v0.1.2"/>
-<link href="https://github.com/X/Y/releases/tag/v2026.10.20.10"/>
-<link href="https://github.com/X/Y/releases/tag/v2026.10.20.2"/>'
-check "$(printf '%s\n' "${atom}" | update_tags_from_text | update_max_tag)" "v2026.10.20.10" "newest installer tag in a feed (panel tags ignored)"
-check "$(printf '[{"name": "v2026.10.13"},{"name": "v2026.10.14.1"}]' | update_tags_from_text | update_max_tag)" "v2026.10.14.1" "newest tag in the API answer"
-check "$(printf 'nothing here' | update_tags_from_text | update_max_tag)" "" "no tags: empty"
 
 # ---- signed updates: exact version, valid signature and no execution on tampering ------
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${T}/release-key.pem" 2>/dev/null
@@ -200,38 +193,112 @@ mk "${T}/valid-again.sh" 2026-10-20.10
 update_verify "${T}/valid-again.sh" v2026.10.20.10 "${T}/valid-again.sh.sig"; check "$?" 1 "update_verify: unconfigured signing key is refused"
 UPDATE_PUBLIC_KEY_PEM="${saved_key}"
 
-# update_main end to end: a wrong version is refused, a correctly signed update really runs
-UPD_DIR="${T}/upd"; mkdir -p "${UPD_DIR}"
+# Exercise both commands with real signatures and local GitHub responses. Only curl is stubbed.
+UPD_DIR="${T}/upd"; TMPDIR="${T}/check"; mkdir -p "${UPD_DIR}" "${TMPDIR}"
 SCRIPT_VERSION="2026-10-20.2"
-update_latest() { UPD_TAG="v2026.10.20.10"; return 0; }
-cat > "${T}/bin/curl" <<EOF
-#!/usr/bin/env bash
-out=""; while (( \$# )); do if [[ "\$1" == "-o" ]]; then out="\$2"; fi; shift; done
-if [[ "\${out}" == *.sig ]]; then
-    openssl dgst -sha256 -sign "${T}/release-key.pem" -out "\${out}" "\${out%.sig}"
-else
-    { echo '#!/usr/bin/env bash'; echo "SCRIPT_VERSION=\"\${UPDATE_SCRIPT_VERSION}\""; echo "touch \"${T}/RAN\""; echo '# ==== VEILTRIUM END ===='; } > "\${out}"
-fi
-EOF
-chmod +x "${T}/bin/curl"
-PATH="${T}/bin:${OLDPATH}"
-UPDATE_SCRIPT_VERSION="2026-10-20.3"
-export UPDATE_SCRIPT_VERSION
-out="$( (VT_YES=1 UPDATE_SCRIPT_VERSION="${UPDATE_SCRIPT_VERSION}" update_main) 2>&1 )"; rc=$?
-check "${rc}" 1 "update_main: wrong version refused (exit 1)"
-[[ "${out}" == *"refusing to update"* ]] && echo "ok   update_main: says why" || { echo "FAIL update_main: message: ${out}"; FAIL=1; }
-check "$(ls "${UPD_DIR}" | wc -l)" 0 "update_main: the refused file is removed"
-check "$([[ -e "${T}/RAN" ]] && echo ran || echo not-run)" not-run "update_main: the refused file never runs"
-UPDATE_SCRIPT_VERSION="2026-10-20.10"
-out="$( (VT_YES=1 UPDATE_SCRIPT_VERSION="${UPDATE_SCRIPT_VERSION}" update_main) 2>&1 )"; rc=$?
-if [[ "${rc}" != 0 ]]; then printf '%s\n' "${out}"; fi
-check "${rc}" 0 "update_main: a valid signed update is accepted"
-check "$([[ -e "${T}/RAN" ]] && echo ran || echo not-run)" ran "update_main: the signed script really runs"
-# nothing newer: nothing downloaded
-update_latest() { UPD_TAG="v2026.10.20.2"; return 0; }
-out="$(update_main 2>&1)"
-[[ "${out}" == *"Up to date"* ]] && echo "ok   update_main: up to date" || { echo "FAIL update_main up to date: ${out}"; FAIL=1; }
-PATH="${OLDPATH}"
+latest=v2026.10.20.10
+current=v2026.10.20.2
+release_files() {
+    local dir="${T}/$1"
+    mkdir -p "${dir}"
+    { echo '#!/usr/bin/env bash'; echo "SCRIPT_VERSION=\"$2\""; echo "touch \"${T}/RAN\""; echo '# ==== VEILTRIUM END ===='; } > "${dir}/veiltrium.sh"
+    openssl dgst -sha256 -sign "${T}/release-key.pem" -out "${dir}/veiltrium.sh.sig" "${dir}/veiltrium.sh"
+    (cd "${dir}" && sha256sum veiltrium.sh veiltrium.sh.sig > SHA256SUMS)
+}
+release_files "${latest}" 2026-10-20.10
+jq -n --arg current "${current}" --arg latest "${latest}" '
+    def release($tag): {tag_name:$tag, draft:false, prerelease:false, published_at:"2026-10-20T12:00:00Z",
+        assets:(["veiltrium.sh","veiltrium.sh.sig","SHA256SUMS"] | map({name:.,state:"uploaded",size:123}))};
+    [release($current), release($latest)]' > "${T}/complete.json"
+curl() {
+    local url="${!#}" dest="" asset
+    printf '%s\n' "${url}" >> "${T}/requests"
+    if [[ "${url}" == "https://api.github.com/repos/${UPD_REPO}/releases?per_page=100" ]]; then
+        cat "${T}/releases.json"
+        return "${API_RC:-0}"
+    fi
+    [[ "${url}" == "https://github.com/${UPD_REPO}/releases/download/"* ]] || return 1
+    asset="${url#*/download/}"
+    while (( $# )); do
+        if [[ "$1" == -o ]]; then dest="$2"; break; fi
+        shift
+    done
+    if [[ "${asset}" == "${UNAVAILABLE:-}" ]]; then printf 404; return 22; fi
+    cp "${T}/${asset}" "${dest}" || return 1
+    printf 200
+}
+run_update() {
+    : > "${T}/requests"
+    (
+        # The installer's normal EXIT trap is skipped when sourced.
+        trap '[[ -z "${TMPD}" ]] || rm -rf -- "${TMPD}"' EXIT
+        LIGHT=1 VT_YES=1 JSON_OUT=- "$1"
+    ) > "${T}/stdout" 2> "${T}/stderr"
+    rc=$?
+    out="$(cat "${T}/stdout")"
+}
+check_status() {
+    run_update update_check_main
+    check "${rc}:$(jq -r '[.schema,.installed,.latest,.status] | join(":")' "${T}/stdout")" \
+        "0:veiltrium-update/1:${SCRIPT_VERSION}:${1#v}:$2" "$3"
+}
+# The installer tag exists during CI. Ignore it along with other ineligible records.
+jq '.[1] as $new | [.[0], {name:$new.tag_name}, ($new | .draft=true), ($new | .prerelease=true),
+    ($new | .published_at=null), ($new | .tag_name="panel-v0.4.0"), ($new | .tag_name+="\n"),
+    ($new | .assets[0].state="starter"), ($new | .assets[1].size=0),
+    ($new | .assets[2].name="SHA256SUMS.old"), ($new | del(.assets[0])),
+    ($new | del(.assets[1])), ($new | del(.assets[2]))]' "${T}/complete.json" > "${T}/releases.json"
+check_status "${current}" up_to_date "check-update: ignore bare tags, drafts, previews, panel and incomplete uploads"
+check "$(wc -l < "${T}/requests")" 1 "check-update: no file requests for incomplete releases"
+run_update update_main
+check "${rc}:$(wc -l < "${T}/requests")" "0:1" "update: no download when already current"
+[[ "${out}" == *"Nothing to do"* ]] || { echo "FAIL update: ${out}"; FAIL=1; }
+
+cp "${T}/complete.json" "${T}/releases.json"
+for name in SHA256SUMS veiltrium.sh.sig veiltrium.sh; do
+    UNAVAILABLE="${latest}/${name}"
+    check_status "${current}" up_to_date "check-update: wait while ${name} returns 404"
+    run_update update_main
+    check "${rc}:$(grep -c 'Nothing to do' "${T}/stdout")" "0:1" "update: wait while ${name} returns 404"
+done
+unset UNAVAILABLE
+jq '. + [ (.[1] | .tag_name="v2026.10.21") ]' "${T}/complete.json" > "${T}/releases.json"
+UNAVAILABLE=v2026.10.21/SHA256SUMS
+check_status "${latest}" update_available "check-update: fall back to newest complete signed release"
+unset UNAVAILABLE
+
+for bad in '[]' '[{"name":"v2026.10.21"}]' '{"message":"rate limited"}' 'invalid'; do
+    printf '%s\n' "${bad}" > "${T}/releases.json"
+    run_update update_check_main
+    check "${rc}:${out}:$(wc -l < "${T}/requests")" "1::1" "check-update: no tag fallback or false status for ${bad}"
+done
+cp "${T}/complete.json" "${T}/releases.json"
+API_RC=28 run_update update_check_main
+check "${rc}:${out}" "1:" "check-update: failed transfer cannot advertise a release"
+
+printf 'wrong\n' > "${T}/${latest}/SHA256SUMS"
+run_update update_check_main
+check "${rc}:${out}" "1:" "check-update: invalid SHA256SUMS"
+run_update update_main
+check "${rc}:$(grep -c SHA256SUMS "${T}/stderr")" "1:1" "update: invalid SHA256SUMS"
+release_files "${latest}" 2026-10-20.3
+run_update update_main
+check "${rc}:$(grep -c 'refusing to update' "${T}/stderr")" "1:1" "update: wrong script version refused"
+release_files "${latest}" 2026-10-20.10
+printf 'tampered\n' >> "${T}/${latest}/veiltrium.sh"
+(cd "${T}/${latest}" && sha256sum veiltrium.sh veiltrium.sh.sig > SHA256SUMS)
+run_update update_check_main
+check "${rc}:$(grep -c 'signature is invalid' "${T}/stderr")" "1:1" "check-update: valid hashes cannot replace the signature"
+check "$(find "${UPD_DIR}" "${TMPDIR}" -mindepth 1 -print -quit)" "" "update: no staging files left after refusal"
+
+release_files "${latest}" 2026-10-20.10
+check_status "${latest}" update_available "check-update: all files now available, .10 is newer than .2"
+check "$(find "${TMPDIR}" -mindepth 1 -print -quit)" "" "check-update: verified files cleaned up"
+check "$([[ -e "${T}/RAN" ]] && echo ran || echo not-run)" not-run "checks and refusals never execute a script"
+run_update update_main
+check "${rc}" 0 "update: a valid signed update is accepted"
+check "$(wc -l < "${T}/requests")" 4 "update: one API request and each file downloaded once"
+check "$([[ -e "${T}/RAN" ]] && echo ran || echo not-run)" ran "update: the signed script really runs"
 
 if (( FAIL )); then echo "unit-alerts: FAILED"; exit 1; fi
 echo "unit-alerts: all passed"

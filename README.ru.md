@@ -8,7 +8,7 @@
 
 Автоматическая установка Hysteria 2, VLESS Reality, TrustTunnel и AmneziaWG 3.1 на Ubuntu.
 
-[![release](https://img.shields.io/github/v/tag/Vanilla-SilQ-HD/Veiltrium?filter=v*&label=release&style=flat-square)](https://github.com/Vanilla-SilQ-HD/Veiltrium/tags)
+[![release](https://img.shields.io/github/v/release/Vanilla-SilQ-HD/Veiltrium?filter=v*&label=release&style=flat-square)](https://github.com/Vanilla-SilQ-HD/Veiltrium/releases/latest)
 [![checks](https://img.shields.io/github/actions/workflow/status/Vanilla-SilQ-HD/Veiltrium/fast.yml?branch=main&label=checks&style=flat-square)](https://github.com/Vanilla-SilQ-HD/Veiltrium/actions/workflows/fast.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%20%7C%2026.04-lightgrey?style=flat-square)](#поддерживаемые-системы)
@@ -606,9 +606,9 @@ bash veiltrium.sh --check-update      # есть ли новая версия? (
 bash veiltrium.sh --update            # скачать, проверить, спросить, затем выполнить как обычную установку
 ```
 
-- `--check-update` читает ленту релизов этого репозитория (только теги установщика `vYYYY.MM.DD[.N]`; теги панели игнорируются) и сравнивает с установленной версией по числам.
-- `--update` скачивает `veiltrium.sh` и его detached-подпись из релиза тега в закрытые временные файлы, проверяет подпись OpenSSL публичным ключом, закреплённым в установленном скрипте, затем точную версию (`SCRIPT_VERSION` равен тегу, файл целый, `bash -n`), показывает `текущая -> новая` и просит ввести `yes` (`VT_YES=1` пропускает вопрос). Затем новый скрипт запускается как обычная установка с вашим окружением (ключи, пароли и клиенты сохраняются). Отсутствие ключа или подписи, неверная подпись и расхождение версии запрещают обновление.
-- Ключ подписи настраивает владелец репозитория по инструкции в `RELEASING.md`; при обновлении он не скачивается. HTTPS остаётся транспортом, но больше не является единственной проверкой релиза.
+- Обе команды через GitHub Releases API и `jq` ищут последний опубликованный стабильный релиз установщика (`vYYYY.MM.DD[.N]`). Теги, для которых ещё идут проверки, черновики, предварительные выпуски и релизы панели пропускаются. Если загрузка файлов ещё идёт или ссылка возвращает 404, доступным остаётся предыдущий полный релиз.
+- Для новой версии обе команды скачивают `veiltrium.sh`, `veiltrium.sh.sig` и `SHA256SUMS` в закрытый временный каталог. Перед предложением обновления они сверяют контрольные суммы, подпись OpenSSL по встроенному публичному ключу, версию и синтаксис скрипта. При ошибке запроса к API или нарушении целостности файлов команда останавливается.
+- `--check-update` удаляет скачанные файлы без запуска. `--update` показывает `текущая -> новая` и просит ввести `yes` (`VT_YES=1` пропускает вопрос). После подтверждения запускается проверенная копия установщика. Ключи, пароли и клиенты сохраняются. Подробности о подписи есть в [RELEASING.md](RELEASING.md).
 
 </details>
 

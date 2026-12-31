@@ -11,6 +11,12 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## [2027-01-01] - 2027-01-01
+
+Panel and node 0.4.0
+
+- `check-update` and `update` now wait for a published installer release with a downloadable script, signature and `SHA256SUMS`. Both commands verify the files before offering the update.
+
 ## [2026-12-31] - 2026-12-31
 
 Panel and node 0.4.0
@@ -387,6 +393,7 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 - First release: Overview and Clients (links, QR codes, AWG Manager JSON, add, revoke), loopback
   only with password login.
 
+[2027-01-01]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.31...v2027.01.01
 [2026-12-31]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30.1...v2026.12.31
 [2026-12-30.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30...v2026.12.30.1
 [2026-11-26]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.25...v2026.11.26
