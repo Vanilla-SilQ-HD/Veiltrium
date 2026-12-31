@@ -13,6 +13,11 @@ printf '\n\033[1;32m================== DONE ==================\033[0m\n'
 trap '' PIPE
 cat "${CLIENT_FILE}" >&7 2>/dev/null || true
 printf '\n(The connection details above are not in the log; they are in %s.)\n' "${CLIENT_FILE}"
+if (( FEED_CREATED )) && [[ -t 7 ]]; then
+    # The URL is a bearer credential. A batch install must not print it.
+    printf '\nAutomatic sing-box updates for main (repeat with veiltrium subscription main)\n' >&7
+    ( trap - EXIT ERR; feed_command main subscription "" ) >&7 2>/dev/null || true
+fi
 if (( PANEL_UP == 1 )) && [[ -s "${PANEL_FILE}" ]]; then
     printf '\n----------------------------------------------------------------------\n' >&7 2>/dev/null || true
     cat "${PANEL_FILE}" >&7 2>/dev/null || true
@@ -50,6 +55,13 @@ fi
 info "Report without secrets: ${REPORT_FILE}"
 printf '\n\033[1mServer protection:\033[0m\n'
 info "firewall: open from outside only ${OPEN_PORTS}"
+if (( SUB_AUTO )); then
+    if (( SUB_READY )); then
+        info "Automatic HTTPS subscriptions on $SUB_DOMAIN:$SUB_PORT. Keep TCP 80 reachable for renewals."
+    else
+        warn "Subscriptions pending. Allow TCP 80 and $SUB_PORT at the provider, then run veiltrium refresh-feeds."
+    fi
+fi
 if [[ "${SCANNER_BLOCK}" == "1" ]]; then
     info "known scanner networks are blocked on proxy ports, list refreshed weekly"
 fi

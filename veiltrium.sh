@@ -9,13 +9,14 @@
 #  Generated from installer/modules.txt by tools/build-installer.py.
 #  New supported nodes try AmneziaWG and offer direct RU profiles. Use
 #  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
-#  Set SUB_DOMAIN only with a trusted TLS certificate to enable subscriptions.
+#  SUB_DOMAIN=auto accepts Let's Encrypt terms for automatic IPv4 subscriptions.
+#  Set SUB_DOMAIN=none to skip them, or supply a domain and trusted TLS pair.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
 #  kept; HY2_RECONFIGURE and HY2_AUTO_REBOOT still work as old names.
 #
-#  One run as root, no questions asked:
+#  One run as root (first interactive install offers optional subscriptions):
 #    1. upgrades the system and enables automatic security updates;
 #    2. hardens SSH WITHOUT disabling password login;
 #    3. opens SSH, proxy ports and an optional subscription port with nftables;
@@ -105,7 +106,7 @@ fi
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-12-30.1"
+SCRIPT_VERSION="2026-12-31"
 
 # ---- Pinned versions (change only together with the checksums) -------------
 HY2_VERSION="v2.14.0"
@@ -122,15 +123,15 @@ TT_SHA256_AMD64="29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca9
 TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae6238"
 
 # Veiltrium web panel: this repository's own release, SHA-256 pinned like the proxies.
-PANEL_VERSION="panel-v0.3.0"
-PANEL_SHA256_AMD64="0208f70fc477c92cbe154cedaa87acfbd8eaa57ef6fc742ddc334350d9d3e213"
-PANEL_SHA256_ARM64="d74ec56f09eaa102d17d283564eefbea1bf317c738dd75b12d714d5254d2b1ba"
+PANEL_VERSION="panel-v0.4.0"
+PANEL_SHA256_AMD64="47fb07c13bfcc8a6b4a8a7823f097f53495527feb9d98a06fe65945db1d2cf52"
+PANEL_SHA256_ARM64="09eefffcb1017ff0ea0781cca2b1734e7119ec6793d71cdd0f77773df80dad54"
 
 # The node helper is independent of the optional panel. Both are published by
 # the same component release and checked before first execution.
 AWG_VERSION="v3.1.20261221"
-NODE_SHA256_AMD64="233f11b8aa55cc94748d6bfd2e125d8baf5f819d9e15dc97b88ae1d110f4ff3c"
-NODE_SHA256_ARM64="0689867330905fb1ee6829d0b368ede0077aca0f4fb91b7bff395457e320a91d"
+NODE_SHA256_AMD64="c96a9917d15f8487b36c8075d941570735822b931fb3bed18a2f500465847483"
+NODE_SHA256_ARM64="daaab85e074bd1d2b47e0491f4d33c6349199363258ad59c71c84e5b3f24fd03"
 NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
 AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
 AWG_PORT="${AWG_PORT:-}"                         # automatic UDP port, kept across upgrades
@@ -250,10 +251,11 @@ SUB_PORT="${SUB_PORT:-}"
 SUB_CERT="${SUB_CERT:-}"
 SUB_KEY="${SUB_KEY:-}"
 SUB_CONFIG="${SCANNER_DIR}/feeds.conf"
+SUB_ACME="${SCANNER_DIR}/feeds-acme"
 SUB_GRANTS="${SCANNER_DIR}/feeds"
 SUB_DIR="/var/lib/veiltrium-feeds"
 SUB_GROUP=veiltrium-feeds
-SUB_ACTIVE=0
+SUB_ACTIVE=0; SUB_AUTO=0; SUB_FIRST=0; SUB_SAVED=""; SUB_FIXED=""; SUB_READY=0; FEED_CREATED=0
 AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
 AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
 RU_READY=0; RU_DATE=""
@@ -2255,7 +2257,7 @@ phones_section_text() {
     else
         files="   Files: $1.singbox.json (sing-box profile)."
         if [[ -n "$R_SITE" ]]; then files+=" $1.sub (VLESS only)."; fi
-        if (( SUB_ACTIVE )); then files+=$'\n'"   Personal subscription and QR with automatic updates: veiltrium subscribe $2 singbox"; fi
+        if (( SUB_ACTIVE )); then files+=$'\n'"   Current subscription and QR: veiltrium subscription $2. Issue or replace: veiltrium subscribe $2 singbox"; fi
         if (( AWG_ACTIVE )); then
             files+=$'\n'"   AmneziaWG 3.1: $1.awg.conf (full tunnel, QR available). One device per client."
         fi
@@ -3154,6 +3156,7 @@ status_json() {
     local svc st="" vh vx vt os report n scan ru tr
     local -a services=(hysteria-server xray trusttunnel)
     if (( AWG_ACTIVE )); then services+=(veiltrium-awg); fi
+    if (( SUB_ACTIVE )); then services+=(veiltrium-feeds veiltrium-feeds-refresh.timer); fi
     for svc in "${services[@]}"; do
         st+="${svc}=$(systemctl is-active "${svc}" 2>/dev/null || true)"$'\n'
     done
@@ -4494,7 +4497,7 @@ qr_show() {
         printf '\nHysteria 2: use a pinned sing-box profile. Generic QR readers may discard pinSHA256.\n'
     fi
     if (( SUB_ACTIVE )); then
-        printf 'Use veiltrium subscribe NAME singbox for a personal QR with automatic updates.\n'
+        printf 'Show the current QR with veiltrium subscription NAME. Issue or replace with veiltrium subscribe NAME singbox.\n'
     fi
     (( n || hy2 || AWG_ACTIVE )) || die "no links found in ${file}."
     printf 'Hiddify: for direct RU traffic, choose Russia and enable its regional direct rule once. Sites see your IP.\n'
@@ -5458,30 +5461,86 @@ singbox_routes() {
 # ---- Per-device HTTPS subscriptions -----------------------------------------
 # All mutations run under the existing installer lock. Keep bearer tokens in
 # root-only files. The HTTPS UID can read published snapshots by digest only.
+# Only an operator at the first install or an explicit SUB_DOMAIN=auto can
+# register an account. Never consume stdin from a pipe, import or update.
+feed_offer() {
+    local answer
+    [[ -z "$SUB_DOMAIN$SUB_PORT$SUB_CERT$SUB_KEY$NODE_IMPORT_FILE" && ! -f "$SUB_CONFIG" &&
+       ! -s "$HY2_STATE" && ! -s "$XRAY_STATE" && ! -s "$TT_STATE" &&
+       -t 0 && -t 7 && "${DEBIAN_FRONTEND:-}" != noninteractive && "${VT_YES:-}" != 1 ]] || return 0
+    if old_layout_present; then return 0; fi
+    printf '%s\n' \
+        "Optional automatic HTTPS subscriptions on this VPS's public IPv4." \
+        "Let's Encrypt publishes the IP in public certificate logs. Allow TCP 80 and 9443 at the provider." \
+        "A yes accepts the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/" >&7
+    printf 'Enable automatic subscriptions and a private sing-box QR for main? [y/N] ' >&7
+    if read -r -t 60 answer; then
+        case "$answer" in y|Y|yes|YES|Yes|да|Да|ДА) SUB_DOMAIN=auto ;; esac
+    else
+        printf '\n' >&7
+    fi
+}
+
 feed_config() {
-    local domain="" port="" cert="" key="" feed_extra=""
-    SUB_ACTIVE=0; FEED_MOVE=0
+    local domain="" port="" cert="" key="" feed_extra="" saved_auto=0
+    SUB_ACTIVE=0; SUB_AUTO=0; SUB_FIRST=0; SUB_READY=0; SUB_SAVED=""; FEED_MOVE=0; SUB_FIXED=1
     if [[ "$SUB_DOMAIN" == none ]]; then return 0; fi
     if [[ -f "$SUB_CONFIG" ]]; then
         read -r domain port cert key feed_extra < "$SUB_CONFIG" || die "Cannot read subscription settings."
         [[ -z "$feed_extra" ]] || die "Invalid subscription settings."
+        # Managed records are "auto PORT IPv4". Legacy DNS records keep their four fields.
+        if [[ "$domain" == auto ]]; then
+            is_public_ipv4 "$cert" && [[ -z "$key" ]] || die "Invalid saved subscription IPv4."
+            saved_auto=1; domain="$cert"; cert=""
+        fi
+        SUB_SAVED="$domain:$port"
     fi
+    if [[ -z "$SUB_DOMAIN" && "$saved_auto" == 1 ]]; then SUB_DOMAIN=auto; fi
     SUB_DOMAIN="${SUB_DOMAIN:-$domain}"
     if [[ -z "$SUB_DOMAIN" && -z "$SUB_PORT$SUB_CERT$SUB_KEY" ]]; then return 0; fi
-    [[ "$SUB_DOMAIN" =~ $DOMAIN_RE && ${#SUB_DOMAIN} -le 253 ]] || die "SUB_DOMAIN requires a DNS name, without scheme or path."
-    SUB_DOMAIN="${SUB_DOMAIN,,}"
-    if [[ "$domain" != "$SUB_DOMAIN" ]]; then cert=""; key=""; fi
+    if [[ "$SUB_DOMAIN" == auto ]]; then
+        [[ -z "$SUB_CERT$SUB_KEY" ]] || die "SUB_DOMAIN=auto manages its own certificate. Omit SUB_CERT and SUB_KEY."
+        SUB_AUTO=1; SUB_DOMAIN=""
+        if (( saved_auto )); then SUB_DOMAIN="$domain"; fi
+        if [[ -z "$SUB_SAVED" ]]; then
+            SUB_FIRST=1
+            if [[ -z "$SUB_PORT" ]]; then SUB_FIXED=""; fi
+        fi
+        SUB_CERT="$SUB_ACME/tls.pem"; SUB_KEY="$SUB_CERT"
+    else
+        [[ "$SUB_DOMAIN" =~ $DOMAIN_RE && ${#SUB_DOMAIN} -le 253 ]] || die "Use SUB_DOMAIN=auto, none or a DNS name without scheme or path."
+        SUB_DOMAIN="${SUB_DOMAIN,,}"
+        if [[ "$domain" != "$SUB_DOMAIN" ]]; then cert=""; key=""; fi
+        SUB_CERT="${SUB_CERT:-${cert:-/etc/letsencrypt/live/$SUB_DOMAIN/fullchain.pem}}"
+        SUB_KEY="${SUB_KEY:-${key:-/etc/letsencrypt/live/$SUB_DOMAIN/privkey.pem}}"
+        local file
+        for file in "$SUB_CERT" "$SUB_KEY"; do
+            [[ "$file" =~ ^/[a-zA-Z0-9/_.-]+$ && "$file" != *..* ]] || die "Invalid subscription TLS path."
+        done
+    fi
     SUB_PORT="${SUB_PORT:-${port:-9443}}"
     [[ "$SUB_PORT" =~ ^[1-9][0-9]{3,4}$ ]] && (( SUB_PORT >= 1024 && SUB_PORT <= 65535 )) ||
         die "SUB_PORT must be 1024-65535."
-    SUB_CERT="${SUB_CERT:-${cert:-/etc/letsencrypt/live/$SUB_DOMAIN/fullchain.pem}}"
-    SUB_KEY="${SUB_KEY:-${key:-/etc/letsencrypt/live/$SUB_DOMAIN/privkey.pem}}"
-    local file
-    for file in "$SUB_CERT" "$SUB_KEY"; do
-        [[ "$file" =~ ^/[a-zA-Z0-9/_.-]+$ && "$file" != *..* ]] || die "Invalid subscription TLS path."
-    done
     SUB_ACTIVE=1
-    if [[ -n "$domain" && "$domain:$port" != "$SUB_DOMAIN:$SUB_PORT" ]]; then FEED_MOVE=1; fi
+    if [[ -n "$SUB_SAVED" && "$SUB_SAVED" != "$SUB_DOMAIN:$SUB_PORT" ]]; then FEED_MOVE=1; fi
+}
+
+feed_prepare_auto() {
+    if ! is_public_ipv4 "$PUBLIC_IP"; then
+        [[ -z "$SUB_SAVED" ]] || die "Set PUBLIC_IP to your public IPv4 before changing the existing subscription endpoint."
+        warn "No public IPv4 detected. Skipping subscriptions. Set PUBLIC_IP and rerun with SUB_DOMAIN=auto."
+        SUB_ACTIVE=0; SUB_AUTO=0; SUB_FIRST=0
+        return 0
+    fi
+    SUB_DOMAIN="$PUBLIC_IP"
+    if [[ -n "$SUB_SAVED" && "$SUB_SAVED" != "$SUB_DOMAIN:$SUB_PORT" ]]; then
+        FEED_MOVE=1
+        warn "Subscription address changed. Delete the old URLs from all devices and issue new links."
+    fi
+    install -d -m 700 -o root -g root "$SCANNER_DIR" "$SUB_ACME"
+    if (( SUB_FIRST || FEED_MOVE )) || [[ ! -s "$SUB_CERT" || ! -e "$SUB_ACME/ports.nft" ]]; then
+        write_if_changed "$SUB_ACME/ports.nft" ""
+    fi
 }
 
 feed_check_tls() {
@@ -5495,16 +5554,65 @@ feed_check_tls() {
 # credentials, unit or executable, and only after a successful TLS check.
 feed_reload_tls() {
     local state="$SCANNER_DIR/feeds.sha256" sum code
-    sum="$(sha256sum "$SUB_CERT" "$NODE_BIN" /etc/systemd/system/veiltrium-feeds.service | sha256sum | cut -d' ' -f1)"
+    sum="$(sha256sum "$SUB_CERT" "$NODE_BIN" /etc/systemd/system/veiltrium-feeds.service | sha256sum | cut -d' ' -f1)" || return 1
     if [[ ! -s "$state" || "$(< "$state")" != "$sum" ]] || ! systemctl is-active --quiet veiltrium-feeds.service; then
-        systemctl restart veiltrium-feeds.service
+        systemctl restart veiltrium-feeds.service || return 1
         # Probe only the local TLS listener. No client token ever leaves the registry.
-        code="$(curl -q --noproxy '*' --resolve "$SUB_DOMAIN:$SUB_PORT:127.0.0.1" --silent \
+        code="$(curl -q --noproxy '*' --connect-to "$SUB_DOMAIN:$SUB_PORT:127.0.0.1:$SUB_PORT" --silent \
             --retry 4 --retry-connrefused --retry-delay 1 --max-time 5 -o /dev/null -w '%{http_code}' \
-            "https://$SUB_DOMAIN:$SUB_PORT/")" && [[ "$code" == 404 ]] && systemctl is-active --quiet veiltrium-feeds.service ||
-            die "Local subscription TLS check failed."
-        write_if_changed "$state" "$sum" $'\n'
+            "https://$SUB_DOMAIN:$SUB_PORT/")" || return 1
+        [[ "$code" == 404 ]] && systemctl is-active --quiet veiltrium-feeds.service || return 1
+        write_if_changed "$state" "$sum" $'\n' || return 1
     fi
+}
+
+# A failed or expired listener must not leave the port open for another
+# process. Keep grants and the renewal timer for the next successful check.
+feed_pause() {
+    write_if_changed "$SUB_ACME/ports.nft" ""
+    nft flush set inet veiltrium feed_https
+    systemctl disable --now veiltrium-feeds.service >/dev/null 2>&1 || true
+}
+
+# In managed mode the first order can fail (e.g. a provider firewall).
+# Keep the timer and VPN alive. Never serve a self-signed or expired fallback.
+feed_activate() {
+    SUB_READY=0
+    if (( SUB_AUTO )); then
+        [[ "$SUB_DOMAIN" == "$PUBLIC_IP" ]] || die "Subscription IPv4 changed. Run the installer again and replace the old URLs."
+        if ! "$NODE_BIN" feed-acme "$SUB_DOMAIN"; then
+            warn "Could not obtain an IP certificate. Check inbound TCP 80, the public IPv4 and the system clock."
+            warn "Retry with veiltrium refresh-feeds or wait for the next six-hour check."
+            if [[ ! -s "$SUB_CERT" ]] || ! "$NODE_BIN" feed-check "$SUB_DOMAIN" "$SUB_CERT" "$SUB_KEY" 2>/dev/null; then
+                feed_pause
+                return 0
+            fi
+            warn "Continuing with the still-valid subscription certificate."
+        fi
+    fi
+    feed_check_tls "$NODE_BIN"
+    if ! feed_reload_tls; then
+        (( SUB_AUTO )) || die "Local subscription TLS check failed."
+        feed_pause
+        warn "Local subscription TLS check failed. Check TCP $SUB_PORT and journalctl -u veiltrium-feeds.service."
+        return 0
+    fi
+    if ! systemctl is-enabled --quiet veiltrium-feeds.service; then
+        systemctl enable veiltrium-feeds.service >/dev/null
+    fi
+    if (( SUB_AUTO )); then
+        nft add element inet veiltrium feed_https "{ $SUB_PORT }"
+        write_if_changed "$SUB_ACME/ports.nft" "elements = { $SUB_PORT }" $'\n'
+    fi
+    SUB_READY=1
+}
+
+feed_ready() {
+    if (( SUB_AUTO )); then
+        [[ "$SUB_DOMAIN" == "$PUBLIC_IP" && -s "$SUB_ACME/ports.nft" && -s "$SUB_CERT" ]] &&
+            "$NODE_BIN" feed-check "$SUB_DOMAIN" "$SUB_CERT" "$SUB_KEY" 2>/dev/null || return 1
+    fi
+    systemctl is-active --quiet veiltrium-feeds.service
 }
 
 feed_digest() {
@@ -5523,6 +5631,7 @@ feed_load() {
 }
 
 feed_drop() {
+    if [[ "$1" == main && -e "$SUB_ACME/first" ]]; then rm -f -- "$SUB_ACME/first"; fi
     if feed_load "$1"; then
         rm -f -- "$FEED_FILE" "$SUB_GRANTS/$1"
     fi
@@ -5530,6 +5639,7 @@ feed_drop() {
 
 feed_clear() {
     local f
+    if [[ -e "$SUB_ACME/first" ]]; then rm -f -- "$SUB_ACME/first"; fi
     for f in "$SUB_DIR"/* "$SUB_DIR"/.profile.*; do
         [[ -f "$f" && "${f##*/}" =~ ^([a-f0-9]{64}|\.profile\.[a-zA-Z0-9]{8})$ ]] || continue
         rm -f -- "$f"
@@ -5541,6 +5651,17 @@ feed_clear() {
     done
 }
 
+# Proxies cannot dial the VPS itself. A client fetching its next remote
+# profile with TUN already up needs a route to this one HTTPS socket.
+feed_singbox() {
+    if (( SUB_AUTO )); then
+        client_singbox_full_json "$1" | jq --arg ip "$SUB_DOMAIN" --argjson port "$SUB_PORT" '
+            .route.rules += [{network:"tcp",ip_cidr:[($ip+"/32")],port:$port,outbound:"direct"}]'
+    else
+        client_singbox_full_json "$1"
+    fi
+}
+
 # Render only the selected app's credentials. A missing pin cannot silently
 # degrade a Hysteria profile into ordinary insecure TLS.
 feed_render() {
@@ -5549,7 +5670,7 @@ feed_render() {
     case "$kind" in
         singbox)
             [[ "$PK_SHA" =~ ^[A-Za-z0-9+/]{43}=$ ]] || return 1
-            client_singbox_full_json "$name" > "$base.full" || return 1
+            feed_singbox "$name" > "$base.full" || return 1
             if (( RU_READY )) && [[ -n "$RU_DATE" ]]; then
                 singbox_routes < "$base.full" > "$base.body" || return 1
                 cp "$base.full" "$base.fallback" || return 1
@@ -5633,31 +5754,49 @@ feed_status() {
         kind="$FEED_KIND"
         if [[ -s "$FEED_FILE" ]]; then available=true; fi
     fi
-    if systemctl is-active --quiet veiltrium-feeds.service; then ready=true; fi
+    if feed_ready; then ready=true; fi
     jq -nc --arg format "$kind" --argjson ready "$ready" --argjson available "$available" \
-        '{format:$format,ready:$ready,available:$available}'
+        --argjson auto "$SUB_AUTO" --arg port "$SUB_PORT" '
+        {format:$format,ready:$ready,available:$available}
+        + (if $auto == 1 then {managed_ipv4:true,port:($port|tonumber)} else {} end)'
+}
+
+feed_issue() {
+    local name="$1" kind="$2" token digest
+    token="$(openssl rand -hex 32)"
+    [[ "$token" =~ ^[a-f0-9]{64}$ ]] || die "Could not issue a subscription token."
+    digest="$(feed_digest "$token")"
+    install -m 600 /dev/null "$SUB_GRANTS/.$name.new"
+    printf '%s %s\n' "$token" "$kind" > "$SUB_GRANTS/.$name.new"
+    feed_drop "$name"
+    mv -fT "$SUB_GRANTS/.$name.new" "$SUB_GRANTS/$name"
+    feed_publish "$SUB_DIR/$digest"
+}
+
+# A failed first order keeps one pending request. Never reissue a revoked
+# grant on a later refresh, import, address change or key reset.
+feed_bootstrap() {
+    if (( ! SUB_AUTO )) || [[ ! -f "$SUB_ACME/first" ]]; then return 0; fi
+    if [[ ! -f "$SUB_GRANTS/main" ]] && feed_active_client main && feed_render main singbox; then
+        feed_issue main singbox
+        FEED_CREATED=1
+    fi
+    rm -f -- "$SUB_ACME/first"
 }
 
 feed_command() {
-    local name="$1" action="$2" kind="$3" url="" link="" result token digest
+    local name="$1" action="$2" kind="$3" url="" link="" result
     [[ "$name" =~ $CLIENT_RE ]] || die "Invalid subscription client."
     if [[ "$action" == unsubscribe ]]; then
         feed_drop "$name"
         result='{"ok":true,"format":"","available":false}'
     else
-        (( SUB_ACTIVE )) || die "Set SUB_DOMAIN and install a trusted certificate first."
+        (( SUB_ACTIVE )) || die "Run the installer with SUB_DOMAIN=auto or a DNS name and trusted certificate first."
         feed_active_client "$name" || die "An active client is required."
-        systemctl is-active --quiet veiltrium-feeds.service || die "The subscription service is not running."
+        feed_ready || die "Subscriptions are unavailable. Check veiltrium refresh-feeds."
         if [[ "$action" == subscribe ]]; then
             feed_render "$name" "$kind" || die "Unavailable subscription. Choose singbox, happ, hiddify or hiddify-awg with the corresponding protocol enabled."
-            token="$(openssl rand -hex 32)"
-            [[ "$token" =~ ^[a-f0-9]{64}$ ]] || die "Could not issue a subscription token."
-            digest="$(feed_digest "$token")"
-            install -m 600 /dev/null "$SUB_GRANTS/.$name.new"
-            printf '%s %s\n' "$token" "$kind" > "$SUB_GRANTS/.$name.new"
-            feed_drop "$name"
-            mv -fT "$SUB_GRANTS/.$name.new" "$SUB_GRANTS/$name"
-            feed_publish "$SUB_DIR/$digest"
+            feed_issue "$name" "$kind"
         fi
         feed_load "$name" && [[ -s "$FEED_FILE" ]] || die "No active subscription for this client."
         url="https://$SUB_DOMAIN:$SUB_PORT/s/$FEED_TOKEN"
@@ -5677,7 +5816,10 @@ feed_command() {
             printf 'For direct RU traffic choose Russia in Hiddify and enable its regional direct rule.\n'
         elif [[ "$RU_BYPASS" == 1 && ( "$FEED_KIND" == happ || "$RU_READY" == 1 ) ]]; then
             printf 'Direct RU traffic exposes your IP to matching destinations.\n'
-        else printf 'Full tunnel for public destinations.\n'; fi
+        else printf 'Public traffic uses the VPN by default.\n'; fi
+        if (( SUB_AUTO )) && [[ "$FEED_KIND" == singbox ]]; then
+            printf 'Profile refresh connects directly to %s:%s over HTTPS.\n' "$SUB_DOMAIN" "$SUB_PORT"
+        fi
         if command -v qrencode >/dev/null; then printf '%s' "$link" | qrencode -t ansiutf8; fi
     else printf 'Subscription revoked. Previously imported VPN credentials remain usable until disabled or reset.\n'; fi
 }
@@ -5685,7 +5827,7 @@ feed_command() {
 # nftables: own table only. $1 = 1 to open the VLESS Reality port.
 firewall_text() {
     local reality_on="$1" reality_in="" reality_out="" reality_egress=""
-    local scan_rules="" scan_include="" tunnel_drop="" forward="" nat=""
+    local scan_rules="" scan_include="" tunnel_drop="" forward="" nat="" feed_sets=""
     if (( AWG_ACTIVE )); then
         tunnel_drop='        iifname "vtawg0" drop'$'\n'
         if [[ "${SCANNER_BLOCK}" == 1 ]]; then
@@ -5710,7 +5852,23 @@ firewall_text() {
         reality_out+="        meta skuid ${TT_UID} jump proxy_egress"$'\n'
         reality_egress+="        meta l4proto { tcp, udp } th sport ${TT_PORT} accept"$'\n'
     fi
-    if (( SUB_ACTIVE )); then
+    if (( SUB_AUTO )); then
+        # The HTTP-01 exception is never persisted. The HTTPS set stays
+        # empty until the service has passed a local, trusted TLS probe.
+        feed_sets="$(cat <<EOF
+    set acme_http {
+        type inet_service
+        flags timeout
+    }
+    set feed_https {
+        type inet_service
+        include "$SUB_ACME/ports.nft"
+    }
+EOF
+)"$'\n'
+        reality_in+='        meta nfproto ipv4 tcp dport @acme_http accept'$'\n'
+        reality_in+='        meta nfproto ipv4 tcp dport @feed_https accept'$'\n'
+    elif (( SUB_ACTIVE )); then
         reality_in+="        tcp dport ${SUB_PORT} accept  # Veiltrium profile HTTPS"$'\n'
     fi
     if [[ "${SCANNER_BLOCK}" == "1" ]]; then
@@ -5740,7 +5898,7 @@ table inet veiltrium
 delete table inet veiltrium
 
 table inet veiltrium {
-    set ssh_ports {
+${feed_sets}    set ssh_ports {
         type inet_service
         elements = { ${SSH_SET} }
     }
@@ -5879,7 +6037,7 @@ apply_firewall() {
     OPEN_PORTS="SSH ${SSH_PORTS[*]}/TCP, ${HY2_PORT}/UDP (Hysteria)"
     if [[ "${reality_on}" == "1" ]]; then OPEN_PORTS+=", ${REALITY_PORT}/TCP (VLESS Reality)"; fi
     if [[ "${TT_ENABLE}" == "1" ]]; then OPEN_PORTS+=", ${TT_PORT}/TCP+UDP (TrustTunnel)"; fi
-    if (( SUB_ACTIVE )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
+    if (( SUB_ACTIVE && ! SUB_AUTO )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
     if (( AWG_ACTIVE )); then OPEN_PORTS+=", ${AWG_LISTEN}/UDP (AmneziaWG)"; fi
 }
 
@@ -5922,9 +6080,12 @@ Settings (environment variables, saved where noted):
   HY2_SNI=name | auto               Hysteria SNI and certificate name (saved)
   HY2_MASQUERADE_URL=url | auto     Hysteria masquerade page (saved)
   TT_SNI=name | auto                TrustTunnel hostname and certificate name (saved)
+  SUB_DOMAIN=auto                   HTTPS on your public IPv4, accept Let's Encrypt terms
+                                    https://letsencrypt.org/repository/ (public IP in CT logs)
+                                    allow TCP 80 for validation and the HTTPS port below
   SUB_DOMAIN=feeds.example.org      enable HTTPS subscriptions (none to disable and revoke all)
   SUB_PORT=9443                     subscription TCP port, 1024-65535
-  SUB_CERT=PATH SUB_KEY=PATH         trusted chain and key (default /etc/letsencrypt/live/$SUB_DOMAIN)
+  SUB_CERT=PATH SUB_KEY=PATH         domain only, trusted pair in /etc/letsencrypt/live/$SUB_DOMAIN
   PANEL_ENABLE=0                    no web panel (it listens on 127.0.0.1 only; SSH tunnel)
   PANEL_PORT=2096                   the panel's port on 127.0.0.1 (saved)
   PANEL_VPN=0                       the panel through the SSH tunnel only (default 1: also through
@@ -6224,14 +6385,16 @@ if [[ "${MODE}" != "install" ]]; then
             if (( ! HAVE_REALITY )); then R_SITE=""; fi
             if [[ "$MODE" == refresh-feeds ]]; then
                 (( SUB_ACTIVE )) || exit 0
-                feed_check_tls "$NODE_BIN"
-                feed_reload_tls
+                feed_activate
+                (( SUB_READY )) || die "Subscription HTTPS is not ready. Check the errors above."
                 if [[ "$RU_BYPASS" == 1 ]]; then
                     NODE_TOOL="$NODE_BIN"
                     start_ru_routes
                     finish_ru_routes
                 fi
                 feed_refresh_all
+                feed_bootstrap
+                if (( FEED_CREATED )); then info "Personal link and QR ready. Run veiltrium subscription main."; fi
             else
                 feed_command "$CLIENT_ARG" "$MODE" "$SUB_FORMAT"
             fi
@@ -6565,8 +6728,9 @@ if [[ -n "${AWG_MTU}" && "${AWG_MTU}" != auto ]]; then
     [[ "${AWG_MTU}" =~ ^1[0-9]{3}$ ]] && (( AWG_MTU >= 1280 && AWG_MTU <= 1420 )) \
         || die "AWG_MTU must be auto or a safe MTU between 1280 and 1420."
 fi
+feed_offer
 feed_config
-if (( SUB_ACTIVE )); then
+if (( SUB_ACTIVE && ! SUB_AUTO )); then
     [[ -s "$SUB_CERT" && -s "$SUB_KEY" ]] || die "Missing trusted subscription certificate or key. Set SUB_CERT and SUB_KEY."
 fi
 migrate_old_layout
@@ -6668,7 +6832,7 @@ if (( SUB_ACTIVE )); then
     if [[ "$REALITY_ENABLE" == 1 ]]; then RESERVED+=" $REALITY_PORT"; fi
     if [[ "$TT_ENABLE" == 1 ]]; then RESERVED+=" $TT_PORT"; fi
     if [[ "$PANEL_ENABLE" == 1 ]]; then RESERVED+=" $PANEL_PORT"; fi
-    pick_port SUB_PORT tcp veiltrium-node 1 "$RESERVED"
+    pick_port SUB_PORT tcp veiltrium-node "$SUB_FIXED" "$RESERVED"
 fi
 
 # =============================================================================
@@ -6897,7 +7061,11 @@ if [[ -z "${PUBLIC_IP}" ]]; then
     is_public_ipv4 "${PUBLIC_IP}" || warn "The server has no public IPv4 of its own (${PUBLIC_IP}); if it is behind NAT, set PUBLIC_IP."
 fi
 prepare_node
-if (( SUB_ACTIVE )); then feed_check_tls "$NODE_TOOL"; fi
+if (( SUB_AUTO )); then
+    feed_prepare_auto
+elif (( SUB_ACTIVE )); then
+    feed_check_tls "$NODE_TOOL"
+fi
 if (( FEED_MOVE )); then feed_clear; fi
 prepare_awg
 start_ru_routes
@@ -7253,7 +7421,7 @@ step 9 "VLESS Reality mask site"
 # measurements only on a fresh node, with --reselect-reality, or with REALITY_SNI.
 REALITY_OK=0
 REALITY_VPS="off"
-R_SITE=""
+R_SITE=""; R_UUID=""; R_PUB=""; R_SID=""
 R_DECISION=""
 R_TOP3=""
 REALITY_SSH_BANNER=""
@@ -7538,7 +7706,7 @@ HOST="${PUBLIC_IP}"
 
 # =============================================================================
 step 11 "TrustTunnel"
-TT_URL=""
+TT_URL=""; T_USER=""; T_SNI=""
 TT_OK=0
 TT_VPS_H2="off"; TT_VPS_H3="off"
 if [[ "${TT_ENABLE}" == "1" ]]; then
@@ -8016,7 +8184,14 @@ install_feeds() {
         [[ "$(getent group "$SUB_GROUP" | cut -d: -f4)" == "" ]] || die "Expected a dedicated subscription account and group."
     install -d -m 700 -o root -g root "$SUB_GRANTS"
     install -d -m 750 -o root -g "$SUB_GROUP" "$SUB_DIR"
-    write_if_changed "$SUB_CONFIG" "$SUB_DOMAIN $SUB_PORT $SUB_CERT $SUB_KEY" $'\n'
+    if (( SUB_AUTO )); then
+        if (( SUB_FIRST && ! IMPORTED )) && [[ "$VT_RECONFIGURE" != 1 && ! -e "$SUB_GRANTS/main" ]]; then
+            write_if_changed "$SUB_ACME/first" "main" $'\n'
+        fi
+        write_if_changed "$SUB_CONFIG" "auto $SUB_PORT $SUB_DOMAIN" $'\n'
+    else
+        write_if_changed "$SUB_CONFIG" "$SUB_DOMAIN $SUB_PORT $SUB_CERT $SUB_KEY" $'\n'
+    fi
 
     cat > "$TMPD/feeds.service" <<EOF
 # veiltrium: read-only subscription service
@@ -8057,9 +8232,6 @@ EOF
         install -m 644 "$TMPD/feeds.service" "$unit"
         systemctl daemon-reload
     fi
-    feed_refresh_all
-    systemctl enable veiltrium-feeds.service >/dev/null
-    feed_reload_tls
     cat > "$TMPD/feeds-refresh.service" <<EOF
 # veiltrium: subscriptions
 [Unit]
@@ -8087,7 +8259,17 @@ WantedBy=timers.target
 EOF
     install_timer feeds-refresh 1
     systemctl is-active --quiet veiltrium-feeds-refresh.timer || die "Subscription refresh timer failed."
-    info "Subscriptions enabled at $SUB_DOMAIN:$SUB_PORT. Issue a private link with veiltrium subscribe NAME singbox."
+    feed_refresh_all
+    feed_activate
+    if (( ! SUB_READY )); then
+        warn "VPN setup will continue. Automatic subscriptions are pending, HTTPS port $SUB_PORT is closed."
+        return 0
+    fi
+    if (( SUB_AUTO )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
+    feed_bootstrap
+    info "Subscriptions enabled at $SUB_DOMAIN:$SUB_PORT. Allow TCP $SUB_PORT at your provider."
+    if [[ -s "$SUB_GRANTS/main" ]]; then info "Personal link and QR for main: veiltrium subscription main"
+    else info "Issue a private link with veiltrium subscribe NAME singbox."; fi
 }
 install_feeds
 
@@ -8290,6 +8472,11 @@ printf '\n\033[1;32m================== DONE ==================\033[0m\n'
 trap '' PIPE
 cat "${CLIENT_FILE}" >&7 2>/dev/null || true
 printf '\n(The connection details above are not in the log; they are in %s.)\n' "${CLIENT_FILE}"
+if (( FEED_CREATED )) && [[ -t 7 ]]; then
+    # The URL is a bearer credential. A batch install must not print it.
+    printf '\nAutomatic sing-box updates for main (repeat with veiltrium subscription main)\n' >&7
+    ( trap - EXIT ERR; feed_command main subscription "" ) >&7 2>/dev/null || true
+fi
 if (( PANEL_UP == 1 )) && [[ -s "${PANEL_FILE}" ]]; then
     printf '\n----------------------------------------------------------------------\n' >&7 2>/dev/null || true
     cat "${PANEL_FILE}" >&7 2>/dev/null || true
@@ -8327,6 +8514,13 @@ fi
 info "Report without secrets: ${REPORT_FILE}"
 printf '\n\033[1mServer protection:\033[0m\n'
 info "firewall: open from outside only ${OPEN_PORTS}"
+if (( SUB_AUTO )); then
+    if (( SUB_READY )); then
+        info "Automatic HTTPS subscriptions on $SUB_DOMAIN:$SUB_PORT. Keep TCP 80 reachable for renewals."
+    else
+        warn "Subscriptions pending. Allow TCP 80 and $SUB_PORT at the provider, then run veiltrium refresh-feeds."
+    fi
+fi
 if [[ "${SCANNER_BLOCK}" == "1" ]]; then
     info "known scanner networks are blocked on proxy ports, list refreshed weekly"
 fi

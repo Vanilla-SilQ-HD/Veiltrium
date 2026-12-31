@@ -19,7 +19,14 @@ install_feeds() {
         [[ "$(getent group "$SUB_GROUP" | cut -d: -f4)" == "" ]] || die "Expected a dedicated subscription account and group."
     install -d -m 700 -o root -g root "$SUB_GRANTS"
     install -d -m 750 -o root -g "$SUB_GROUP" "$SUB_DIR"
-    write_if_changed "$SUB_CONFIG" "$SUB_DOMAIN $SUB_PORT $SUB_CERT $SUB_KEY" $'\n'
+    if (( SUB_AUTO )); then
+        if (( SUB_FIRST && ! IMPORTED )) && [[ "$VT_RECONFIGURE" != 1 && ! -e "$SUB_GRANTS/main" ]]; then
+            write_if_changed "$SUB_ACME/first" "main" $'\n'
+        fi
+        write_if_changed "$SUB_CONFIG" "auto $SUB_PORT $SUB_DOMAIN" $'\n'
+    else
+        write_if_changed "$SUB_CONFIG" "$SUB_DOMAIN $SUB_PORT $SUB_CERT $SUB_KEY" $'\n'
+    fi
 
     cat > "$TMPD/feeds.service" <<EOF
 # veiltrium: read-only subscription service
@@ -60,9 +67,6 @@ EOF
         install -m 644 "$TMPD/feeds.service" "$unit"
         systemctl daemon-reload
     fi
-    feed_refresh_all
-    systemctl enable veiltrium-feeds.service >/dev/null
-    feed_reload_tls
     cat > "$TMPD/feeds-refresh.service" <<EOF
 # veiltrium: subscriptions
 [Unit]
@@ -90,6 +94,16 @@ WantedBy=timers.target
 EOF
     install_timer feeds-refresh 1
     systemctl is-active --quiet veiltrium-feeds-refresh.timer || die "Subscription refresh timer failed."
-    info "Subscriptions enabled at $SUB_DOMAIN:$SUB_PORT. Issue a private link with veiltrium subscribe NAME singbox."
+    feed_refresh_all
+    feed_activate
+    if (( ! SUB_READY )); then
+        warn "VPN setup will continue. Automatic subscriptions are pending, HTTPS port $SUB_PORT is closed."
+        return 0
+    fi
+    if (( SUB_AUTO )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
+    feed_bootstrap
+    info "Subscriptions enabled at $SUB_DOMAIN:$SUB_PORT. Allow TCP $SUB_PORT at your provider."
+    if [[ -s "$SUB_GRANTS/main" ]]; then info "Personal link and QR for main: veiltrium subscription main"
+    else info "Issue a private link with veiltrium subscribe NAME singbox."; fi
 }
 install_feeds

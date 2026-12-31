@@ -93,8 +93,16 @@
   {#if !c.subscription}
     <p class="m-0 text-xs text-muted">{t('feed.off')}</p>
   {:else}
-    {#if !c.subscription.ready}<span class="text-warn">{t('feed.down')}</span>{/if}
-    {#if active}
+    {#if !c.subscription.ready}
+      <p class="m-0 text-warn">{c.subscription.managed_ipv4
+        ? t('feed.ipPending', { port: c.subscription.port }) : t('feed.down')}</p>
+    {:else if c.subscription.managed_ipv4}
+      <p class="m-0 text-xs text-muted">{t('feed.ipReady', { port: c.subscription.port })}</p>
+    {/if}
+    {#if c.subscription.managed_ipv4 && kind === 'singbox'}
+      <p class="m-0 text-xs text-muted">{t('feed.ipDirect')}</p>
+    {/if}
+    {#if active && c.subscription.ready}
       <span>{t(available ? 'feed.active' : 'feed.paused', { format: t('feed.' + active) })}</span>
     {/if}
   {/if}

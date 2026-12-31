@@ -47,17 +47,27 @@ echo '{"domains":["ru","xn--p1ai","xn--80adxhks"],"direct":["2.56.24.0/22","2001
 profile 1 > /run/split.json
 profile 0 > /run/full.json
 
+# Serve the same probe on the simulated VPS and a second IP. The managed
+# profile must only bypass TUN for the exact IP and port of the next update.
+isp ip addr add 198.51.100.7/32 dev lo
+isp python3 -m http.server 9443 -b 0.0.0.0 --directory /run/html >/run/isp-feed.log 2>&1 &
+feed_pid=$!
+HOST=198.51.100.7 HY2_SNI=hy.example.org H_AUTH=userpass H_PASSWORD=synthetic \
+    PK_SHA="$pin" R_SITE="" R_UUID="" SUB_AUTO=1 SUB_DOMAIN=198.51.100.7 SUB_PORT=9443 \
+    feed_singbox main > /run/subscription.json
+
 probe() {
-    local want="$1" host="$2" got=""
+    local want="$1" host="$2" got="" port="${PROBE_PORT:-8888}"
     shift 2
-    got="$(curl -q --noproxy '*' -sf --connect-timeout 2 --max-time 2 "$@" "http://$host:8888/probe" || true)"
+    got="$(curl -q --noproxy '*' -sf --connect-timeout 2 --max-time 2 "$@" "http://$host:$port/probe" || true)"
     [[ "${got:-blocked}" == "$want" ]] || {
-        printf 'Expected %s for %s, got %s\n' "$want" "$host" "${got:-blocked}" >&2
+        printf 'Expected %s for %s:%s, got %s\n' "$want" "$host" "$port" "${got:-blocked}" >&2
         return 1
     }
 }
 for _ in {1..50}; do
-    if curl -q --noproxy '*' -fs --max-time 1 http://9.9.9.9:8888/probe >/dev/null; then break; fi
+    if curl -q --noproxy '*' -fs --max-time 1 http://9.9.9.9:8888/probe >/dev/null &&
+        curl -q --noproxy '*' -fs --max-time 1 http://198.51.100.7:9443/probe >/dev/null; then break; fi
     sleep .1
 done
 check_routes() {
@@ -69,7 +79,10 @@ check_routes() {
     probe "$2" example.guru --resolve example.guru:8888:9.9.9.9
 }
 check_routes direct direct
-for name in split full; do
+probe direct 198.51.100.7
+PROBE_PORT=9443 probe direct 198.51.100.7
+PROBE_PORT=9443 probe direct 9.9.9.9
+for name in split full subscription; do
     "$box" run -c "/run/$name.json" > /run/box.log 2>&1 &
     pid=$!
     for _ in {1..60}; do
@@ -81,10 +94,17 @@ for name in split full; do
     ip -6 route get 2606:4700:4700::1111 | grep -F 'dev tun' >/dev/null
     if [[ "$name" == split ]]; then check_routes direct blocked
     else check_routes blocked blocked; fi
+    if [[ "$name" == subscription ]]; then
+        PROBE_PORT=9443 probe direct 198.51.100.7
+        PROBE_PORT=9443 probe blocked 9.9.9.9
+        probe blocked 198.51.100.7
+    fi
     kill "$pid"; wait "$pid" || true
     echo "sing-box $name: IPv4, IPv6 and domain routing passed"
 done
 
+kill "$feed_pid"; wait "$feed_pid" || true
+isp ip addr del 198.51.100.7/32 dev lo
 [[ -n "$tt_client" ]] || exit 0
 
 # TrustTunnel can write resolver settings. Keep its view of /etc private,

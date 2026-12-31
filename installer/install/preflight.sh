@@ -25,8 +25,9 @@ if [[ -n "${AWG_MTU}" && "${AWG_MTU}" != auto ]]; then
     [[ "${AWG_MTU}" =~ ^1[0-9]{3}$ ]] && (( AWG_MTU >= 1280 && AWG_MTU <= 1420 )) \
         || die "AWG_MTU must be auto or a safe MTU between 1280 and 1420."
 fi
+feed_offer
 feed_config
-if (( SUB_ACTIVE )); then
+if (( SUB_ACTIVE && ! SUB_AUTO )); then
     [[ -s "$SUB_CERT" && -s "$SUB_KEY" ]] || die "Missing trusted subscription certificate or key. Set SUB_CERT and SUB_KEY."
 fi
 migrate_old_layout
@@ -128,5 +129,5 @@ if (( SUB_ACTIVE )); then
     if [[ "$REALITY_ENABLE" == 1 ]]; then RESERVED+=" $REALITY_PORT"; fi
     if [[ "$TT_ENABLE" == 1 ]]; then RESERVED+=" $TT_PORT"; fi
     if [[ "$PANEL_ENABLE" == 1 ]]; then RESERVED+=" $PANEL_PORT"; fi
-    pick_port SUB_PORT tcp veiltrium-node 1 "$RESERVED"
+    pick_port SUB_PORT tcp veiltrium-node "$SUB_FIXED" "$RESERVED"
 fi

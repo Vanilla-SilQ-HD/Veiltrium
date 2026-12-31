@@ -107,7 +107,7 @@ phones_section_text() {
     else
         files="   Files: $1.singbox.json (sing-box profile)."
         if [[ -n "$R_SITE" ]]; then files+=" $1.sub (VLESS only)."; fi
-        if (( SUB_ACTIVE )); then files+=$'\n'"   Personal subscription and QR with automatic updates: veiltrium subscribe $2 singbox"; fi
+        if (( SUB_ACTIVE )); then files+=$'\n'"   Current subscription and QR: veiltrium subscription $2. Issue or replace: veiltrium subscribe $2 singbox"; fi
         if (( AWG_ACTIVE )); then
             files+=$'\n'"   AmneziaWG 3.1: $1.awg.conf (full tunnel, QR available). One device per client."
         fi

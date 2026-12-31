@@ -90,6 +90,14 @@ func run(args []string) error {
 		}
 		fmt.Println(v)
 		return nil
+	case "feed-acme":
+		if len(args) == 1 {
+			return renewIPCertificate(args[0])
+		}
+	case "feed-http":
+		if len(args) == 3 {
+			return serveHTTP01(args[0], args[1], args[2])
+		}
 	case "feed-check":
 		if len(args) == 3 {
 			_, err := feedCertificate(args[0], args[1], args[2])

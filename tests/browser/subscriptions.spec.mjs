@@ -47,6 +47,40 @@ for (const [lang, t] of Object.entries({ en, ru })) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
+    test('automatic IPv4 subscription waits for TLS and reveals the existing QR only on request', async ({ page }) => {
+      let ready = false;
+      const methods = [];
+      const url = 'https://203.0.113.10:19443/s/' + 'a4'.repeat(32);
+      await page.route('**/api/clients/main', route => route.fulfill({ json: { ...client(),
+        subscription: { managed_ipv4: true, port: 19443, format: ready ? 'singbox' : '', ready, available: ready } } }));
+      await page.route('**/api/clients/main/subscription', route => {
+        methods.push(route.request().method());
+        return route.fulfill({ json: { ok: true, format: 'singbox', available: true, url,
+          link: 'sing-box://import-remote-profile?url=' + encodeURIComponent(url) + '#Veiltrium-main' } });
+      });
+      await page.goto('/#clients');
+      const f = section(page);
+      await expect(f).toContainText(t['feed.ipPending'].replace('{port}', '19443'));
+      await expect(button(page, 'create')).toHaveCount(0);
+      await expect(button(page, 'show')).toHaveCount(0);
+      await expect(f.getByRole('img')).toHaveCount(0);
+      ready = true;
+      await page.reload();
+      await expect(f).toContainText(t['feed.ipReady'].replace('{port}', '19443'));
+      await expect(f).toContainText(t['feed.ipDirect']);
+      await f.getByRole('combobox').selectOption('happ');
+      await expect(f).not.toContainText(t['feed.ipDirect']);
+      await f.getByRole('combobox').selectOption('singbox');
+      await expect(f).not.toContainText(url);
+      expect(methods).toEqual([]);
+      await button(page, 'show').click();
+      await expect(f.getByRole('img')).toBeVisible();
+      await expect(f).toContainText(url);
+      await expect(f).toContainText('sing-box://import-remote-profile');
+      expect(methods).toEqual(['GET']);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
     test('private link, QR, confirmation, rotation and revocation', async ({ page }) => {
       const calls = [];
       const url = 'https://sub.example.org:9443/s/' + 'a1'.repeat(32);

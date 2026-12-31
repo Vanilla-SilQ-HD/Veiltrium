@@ -1,6 +1,6 @@
 # =============================================================================
 step 11 "TrustTunnel"
-TT_URL=""
+TT_URL=""; T_USER=""; T_SNI=""
 TT_OK=0
 TT_VPS_H2="off"; TT_VPS_H3="off"
 if [[ "${TT_ENABLE}" == "1" ]]; then

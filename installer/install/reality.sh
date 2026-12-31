@@ -4,7 +4,7 @@ step 9 "VLESS Reality mask site"
 # measurements only on a fresh node, with --reselect-reality, or with REALITY_SNI.
 REALITY_OK=0
 REALITY_VPS="off"
-R_SITE=""
+R_SITE=""; R_UUID=""; R_PUB=""; R_SID=""
 R_DECISION=""
 R_TOP3=""
 REALITY_SSH_BANNER=""

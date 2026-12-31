@@ -52,14 +52,16 @@ if [[ "${MODE}" != "install" ]]; then
             if (( ! HAVE_REALITY )); then R_SITE=""; fi
             if [[ "$MODE" == refresh-feeds ]]; then
                 (( SUB_ACTIVE )) || exit 0
-                feed_check_tls "$NODE_BIN"
-                feed_reload_tls
+                feed_activate
+                (( SUB_READY )) || die "Subscription HTTPS is not ready. Check the errors above."
                 if [[ "$RU_BYPASS" == 1 ]]; then
                     NODE_TOOL="$NODE_BIN"
                     start_ru_routes
                     finish_ru_routes
                 fi
                 feed_refresh_all
+                feed_bootstrap
+                if (( FEED_CREATED )); then info "Personal link and QR ready. Run veiltrium subscription main."; fi
             else
                 feed_command "$CLIENT_ARG" "$MODE" "$SUB_FORMAT"
             fi

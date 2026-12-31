@@ -11,6 +11,14 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## [2026-12-31] - 2026-12-31
+
+Panel and node 0.4.0
+
+- Enable subscriptions without a domain on a stable public IPv4. Confirm the Let’s Encrypt prompt on first install or set `SUB_DOMAIN=auto`. Allow inbound TCP 80 and the HTTPS port (default 9443). Certificate Transparency logs include the IP.
+- The installer issues a private QR code and URL for `main`. sing-box fetches updates directly on the subscription IP and TCP port. Remove old URLs on every device before moving to another IP, then issue new links.
+- A timer checks the certificate every six hours. The VPN remains available if issuance is delayed. Fixed installation with Reality and TrustTunnel disabled.
+
 ## [2026-12-30.1] - 2026-12-30
 
 Panel and node 0.3.0
@@ -314,6 +322,10 @@ blocking and transactional changes with automatic rollback.
 
 The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with SHA256SUMS.
 
+### [0.4.0] - 2026-12-31
+- The panel shows whether HTTPS subscriptions are ready on the server’s public IPv4, which port to allow and how to retry setup.
+- The node obtains and renews short-lived Let’s Encrypt certificates for IPv4 using HTTP-01. Renewal preserves existing subscription URLs. A failed renewal keeps the valid certificate in use. Profile delivery stops when it expires.
+
 ### [0.3.0] - 2026-12-30
 - The panel provides quick QR import and subscription creation, replacement and revocation without exposing the token in normal client responses.
 - The node adds a separate HTTPS listener with read-only snapshots, certificate validation and full-tunnel fallback for stale sing-box routes.
@@ -375,6 +387,7 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 - First release: Overview and Clients (links, QR codes, AWG Manager JSON, add, revoke), loopback
   only with password login.
 
+[2026-12-31]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30.1...v2026.12.31
 [2026-12-30.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30...v2026.12.30.1
 [2026-11-26]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.25...v2026.11.26
 [2026-11-25]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.11...v2026.11.25
@@ -392,6 +405,7 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 [2026-10-13.3]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13.1...v2026.10.13.3
 [2026-10-13.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13...v2026.10.13.1
 [2026-10-13]: https://github.com/Vanilla-SilQ-HD/Veiltrium/tree/v2026.10.13
+[0.4.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.3.0...panel-v0.4.0
 [0.3.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.2...panel-v0.3.0
 [0.2.2]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.1...panel-v0.2.2
 [0.2.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.0...panel-v0.2.1

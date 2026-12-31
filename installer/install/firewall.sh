@@ -1,7 +1,7 @@
 # nftables: own table only. $1 = 1 to open the VLESS Reality port.
 firewall_text() {
     local reality_on="$1" reality_in="" reality_out="" reality_egress=""
-    local scan_rules="" scan_include="" tunnel_drop="" forward="" nat=""
+    local scan_rules="" scan_include="" tunnel_drop="" forward="" nat="" feed_sets=""
     if (( AWG_ACTIVE )); then
         tunnel_drop='        iifname "vtawg0" drop'$'\n'
         if [[ "${SCANNER_BLOCK}" == 1 ]]; then
@@ -26,7 +26,23 @@ firewall_text() {
         reality_out+="        meta skuid ${TT_UID} jump proxy_egress"$'\n'
         reality_egress+="        meta l4proto { tcp, udp } th sport ${TT_PORT} accept"$'\n'
     fi
-    if (( SUB_ACTIVE )); then
+    if (( SUB_AUTO )); then
+        # The HTTP-01 exception is never persisted. The HTTPS set stays
+        # empty until the service has passed a local, trusted TLS probe.
+        feed_sets="$(cat <<EOF
+    set acme_http {
+        type inet_service
+        flags timeout
+    }
+    set feed_https {
+        type inet_service
+        include "$SUB_ACME/ports.nft"
+    }
+EOF
+)"$'\n'
+        reality_in+='        meta nfproto ipv4 tcp dport @acme_http accept'$'\n'
+        reality_in+='        meta nfproto ipv4 tcp dport @feed_https accept'$'\n'
+    elif (( SUB_ACTIVE )); then
         reality_in+="        tcp dport ${SUB_PORT} accept  # Veiltrium profile HTTPS"$'\n'
     fi
     if [[ "${SCANNER_BLOCK}" == "1" ]]; then
@@ -56,7 +72,7 @@ table inet veiltrium
 delete table inet veiltrium
 
 table inet veiltrium {
-    set ssh_ports {
+${feed_sets}    set ssh_ports {
         type inet_service
         elements = { ${SSH_SET} }
     }
@@ -195,6 +211,6 @@ apply_firewall() {
     OPEN_PORTS="SSH ${SSH_PORTS[*]}/TCP, ${HY2_PORT}/UDP (Hysteria)"
     if [[ "${reality_on}" == "1" ]]; then OPEN_PORTS+=", ${REALITY_PORT}/TCP (VLESS Reality)"; fi
     if [[ "${TT_ENABLE}" == "1" ]]; then OPEN_PORTS+=", ${TT_PORT}/TCP+UDP (TrustTunnel)"; fi
-    if (( SUB_ACTIVE )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
+    if (( SUB_ACTIVE && ! SUB_AUTO )); then OPEN_PORTS+=", ${SUB_PORT}/TCP (subscriptions)"; fi
     if (( AWG_ACTIVE )); then OPEN_PORTS+=", ${AWG_LISTEN}/UDP (AmneziaWG)"; fi
 }

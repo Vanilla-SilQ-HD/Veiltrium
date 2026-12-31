@@ -27,6 +27,8 @@ On the server, as root:
 curl -fsSLO https://raw.githubusercontent.com/Vanilla-SilQ-HD/Veiltrium/main/veiltrium.sh && bash veiltrium.sh
 ```
 
+The first interactive install offers **subscriptions without a domain**. Answer `y` if you accept the [Let’s Encrypt terms](https://letsencrypt.org/repository/) and public logging of the server IP. Allow TCP ports 80 and 9443 at the provider. The installer will show a private QR for `main`. [How subscriptions work](#qr-codes-links-and-automatic-updates).
+
 Read the script before you run it: it changes the firewall, SSH settings and system updates of the server. The run takes a few minutes and prints the connection details of the first client at the end. Afterwards the short command `veiltrium` is available:
 
 ```bash
@@ -223,9 +225,22 @@ For `main`, look in `/root/veiltrium/client.*`. Added clients use `/root/veiltri
 
 Open **QR, links and subscriptions** on an active client's card. Use a separate client for each device. Scan the code in the selected app or import the link. Direct connections expose the user's regular IP to the destination and are outside the server's VPN counters.
 
-**Without a domain.** Select one-time VLESS Reality or AmneziaWG 3.1 import in Hiddify. In [Hiddify routing](https://hiddify.com/app/Routing-in-Hiddify-app/), choose Russia once, enable the regional direct rule and destination resolution. These settings affect other profiles in the app. A raw link or QR provides credentials. The app supplies the regional rules. Use `veiltrium qr main` in a terminal. Import again after key changes.
+**One-time import.** Select one-time VLESS Reality or AmneziaWG 3.1 import in Hiddify. In [Hiddify routing](https://hiddify.com/app/Routing-in-Hiddify-app/), choose Russia once, enable the regional direct rule and destination resolution. These settings affect other profiles in the app. A raw link or QR provides credentials. The app supplies the regional rules. Use `veiltrium qr main` in a terminal. Import again after key changes.
 
-**Automatic updates.** Point a subdomain at the VPS, allow inbound TCP 9443 at the hosting provider and provision a trusted certificate first. The default paths are `fullchain.pem` and `privkey.pem` in `/etc/letsencrypt/live/DOMAIN/`. Use `SUB_CERT` and `SUB_KEY` for custom absolute paths. The key must be owned by root with mode `0600` or `0400`. Your ACME client handles issuance and renewal. The installer checks the trust chain, dates, hostname and key pair. Run as root with your own hostname.
+**Subscribe without a domain.** Use a VPS with a stable public IPv4 address. Confirm with `y` on first install. Press Enter to skip. The prompt also skips setup after 60 seconds. For an unattended install or to enable subscriptions later, run the commands below. Both methods accept the [Let’s Encrypt terms](https://letsencrypt.org/repository/). The server IP appears in [public certificate logs](https://letsencrypt.org/docs/ct-logs/). Keep the private URL on the server and device.
+
+```bash
+SUB_DOMAIN=auto bash veiltrium.sh
+veiltrium subscription main
+```
+
+- Allow inbound TCP 80 at the provider for [IP validation](https://letsencrypt.org/docs/challenge-types/#http-01-challenge) during issuance and renewal. Keep this port free on the server. Veiltrium opens the local firewall for validation only and leaves other web servers running. If port 80 is permanently occupied, use your domain and certificate or a one-time import.
+- Allow inbound TCP 9443 for HTTPS profiles. If the default is busy at initial setup, the installer selects a free port and reports it at the end. An explicit `SUB_PORT` and a saved port stay fixed. Behind NAT, forward both ports to the VPS and supply `PUBLIC_IP` if needed.
+- Veiltrium obtains a [trusted 160-hour IP certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability). The timer checks it every six hours and starts renewing after about three days. A failed renewal keeps the current certificate while valid. If initial issuance fails, the VPN stays available while subscriptions wait for a trusted certificate. Run `veiltrium refresh-feeds` to retry now. Check `journalctl -u veiltrium-feeds-refresh.service` for details.
+- Initial activation creates a personal `singbox` subscription for `main`. Scan the QR in a compatible app or import the HTTPS URL. Run `veiltrium subscription main` to show it again. Renewing the certificate keeps the same QR. The managed sing-box subscription routes TCP to its exact IP and HTTPS port directly so updates still work with the VPN connected. This exception also applies in full tunnel mode. Issue separate links for other devices via the panel or `veiltrium subscribe NAME FORMAT`.
+- Remove old subscriptions on every device before giving up an IP address. Its next owner can get a new certificate and receive requests to the old URL. After moving, rerun the installer, issue new links and import them manually. Node imports, key resets and address changes never restore revoked links.
+
+**With your own domain.** Point a subdomain at the VPS, allow inbound TCP 9443 at the hosting provider and provision a trusted certificate first. The default paths are `fullchain.pem` and `privkey.pem` in `/etc/letsencrypt/live/DOMAIN/`. Use `SUB_CERT` and `SUB_KEY` for custom absolute paths. The key must be owned by root with mode `0600` or `0400`. Your ACME client handles issuance and renewal. The installer checks the trust chain, dates, hostname and key pair. Run as root with your own hostname.
 
 ```bash
 SUB_DOMAIN=feeds.example.org SUB_PORT=9443 RU_BYPASS=1 bash veiltrium.sh
@@ -248,7 +263,7 @@ veiltrium subscribe main singbox
 - `veiltrium refresh-feeds` runs the refresh manually. Inspect the listener and timer with `systemctl status veiltrium-feeds.service veiltrium-feeds-refresh.timer`.
 - `veiltrium unsubscribe main` stops downloads. Imported VPN credentials remain valid. After a leak, disable the affected added client and reset its credentials with `veiltrium reset NAME`. Rotating `main` with `VT_RECONFIGURE=1` changes all clients.
 - Disabling, removing or resetting a client revokes its subscription. Re-enabling does not restore it. Changing the subscription host or port, importing a node or rotating all credentials revokes all links.
-- `SUB_DOMAIN=none bash veiltrium.sh` revokes subscriptions, stops the service and closes its port in Veiltrium's firewall. New installs without `SUB_DOMAIN` open no extra port. Reinstalls retain the saved settings.
+- `SUB_DOMAIN=none bash veiltrium.sh` revokes subscriptions, stops the service and closes its port in Veiltrium's firewall. A first install without opt-in leaves subscriptions off. Reinstalls keep saved settings.
 
 **Protect the link and QR like a password.** Anyone with the URL can download the device credentials. A dedicated HTTPS service reads published profiles without access to the panel or the token registry. The panel stays on `127.0.0.1`. Avoid external QR generators and proxies or tools that log full request paths. The token registry and subscription certificate stay out of node exports.
 
@@ -373,8 +388,8 @@ Optional settings are environment variables written before the command: `VAR=val
 | `RU_BYPASS` | `1` on new nodes | `0` uses a full tunnel. Saved per node. |
 | `REALITY_FP` | `chrome` | TLS client fingerprint in the VLESS link |
 | `PUBLIC_IP` | detected | server address for the links (behind NAT) |
-| `SUB_DOMAIN`, `SUB_PORT` | off, `9443` | HTTPS subscription hostname and port, `none` revokes all links |
-| `SUB_CERT`, `SUB_KEY` | Let’s Encrypt paths | certificate chain and key, only paths are saved |
+| `SUB_DOMAIN`, `SUB_PORT` | opt-in, `9443` | `auto` accepts Let’s Encrypt terms for IPv4 HTTPS, a hostname uses your domain, `none` revokes all links |
+| `SUB_CERT`, `SUB_KEY` | Let’s Encrypt paths | custom domain only, certificate chain and key, only paths are saved |
 | `PANEL_ENABLE`, `PANEL_PORT` | `1`, `2096` | `0` turns the web panel off; the panel's port on `127.0.0.1` (saved) |
 | `PANEL_VPN` | `1` | `0`: the panel through the SSH tunnel only, no admin VLESS profile (saved) |
 | `GLOBALPING` | `1` | `0` turns off the check from Russian networks (it sends the server's address to Globalping); saved |
@@ -394,7 +409,7 @@ Optional settings are environment variables written before the command: `VAR=val
 
 ## Security model
 
-- **Firewall (nftables, `inet veiltrium` table).** SSH and the enabled protocol ports, including the AmneziaWG UDP port, are reachable from outside. Setting `SUB_DOMAIN` also opens the HTTPS subscription port. SSH is rate-limited. The scanner list applies to the VPN ports. The list refreshes weekly. Other tables, including fail2ban, are preserved.
+- **Firewall (nftables, `inet veiltrium` table).** SSH and the enabled protocol ports, including the AmneziaWG UDP port, are reachable from outside. Enabling subscriptions opens their HTTPS port. In `auto` mode an additional TCP 80 rule lasts only for IP validation and expires within three minutes after a crash. SSH is rate-limited. The scanner list applies to the VPN ports. The list refreshes weekly. Other tables, including fail2ban, are preserved.
 - **Egress isolation.** The proxy users cannot connect to server addresses, private ranges or SMTP port 25. An unprivileged user runs the AmneziaWG service. A short privileged step creates the interface. Forwarding is restricted to the configured uplinks and blocks access to the host, other peers and private networks.
 - **SSH.** Hardened (`MaxAuthTries`, `LoginGraceTime`, `MaxStartups`, verbose logging) **without** disabling password or root login. This is by design; brute force is handled by nftables limits, fail2ban and OpenSSH `PerSourcePenalties`.
 - **Updates.** Unattended security upgrades with a nightly reboot window. `needrestart` is told never to restart the proxies, so a library update does not drop clients.

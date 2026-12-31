@@ -9,13 +9,14 @@
 #  Generated from installer/modules.txt by tools/build-installer.py.
 #  New supported nodes try AmneziaWG and offer direct RU profiles. Use
 #  RU_BYPASS=0 for a full tunnel or AWG_ENABLE=0 to skip AmneziaWG.
-#  Set SUB_DOMAIN only with a trusted TLS certificate to enable subscriptions.
+#  SUB_DOMAIN=auto accepts Let's Encrypt terms for automatic IPv4 subscriptions.
+#  Set SUB_DOMAIN=none to skip them, or supply a domain and trusted TLS pair.
 #
 #  Nodes installed by the earlier hy2-secure-install.sh move to the Veiltrium
 #  names on their first run of this script: state, keys, passwords and links are
 #  kept; HY2_RECONFIGURE and HY2_AUTO_REBOOT still work as old names.
 #
-#  One run as root, no questions asked:
+#  One run as root (first interactive install offers optional subscriptions):
 #    1. upgrades the system and enables automatic security updates;
 #    2. hardens SSH WITHOUT disabling password login;
 #    3. opens SSH, proxy ports and an optional subscription port with nftables;
@@ -105,7 +106,7 @@ fi
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-12-30.1"
+SCRIPT_VERSION="2026-12-31"
 
 # ---- Pinned versions (change only together with the checksums) -------------
 HY2_VERSION="v2.14.0"
@@ -122,15 +123,15 @@ TT_SHA256_AMD64="29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca9
 TT_SHA256_ARM64="b82795893d50ea1ffe92fe5712d14282a024e87ee968cca25afdc4cb0aae6238"
 
 # Veiltrium web panel: this repository's own release, SHA-256 pinned like the proxies.
-PANEL_VERSION="panel-v0.3.0"
-PANEL_SHA256_AMD64="0208f70fc477c92cbe154cedaa87acfbd8eaa57ef6fc742ddc334350d9d3e213"
-PANEL_SHA256_ARM64="d74ec56f09eaa102d17d283564eefbea1bf317c738dd75b12d714d5254d2b1ba"
+PANEL_VERSION="panel-v0.4.0"
+PANEL_SHA256_AMD64="47fb07c13bfcc8a6b4a8a7823f097f53495527feb9d98a06fe65945db1d2cf52"
+PANEL_SHA256_ARM64="09eefffcb1017ff0ea0781cca2b1734e7119ec6793d71cdd0f77773df80dad54"
 
 # The node helper is independent of the optional panel. Both are published by
 # the same component release and checked before first execution.
 AWG_VERSION="v3.1.20261221"
-NODE_SHA256_AMD64="233f11b8aa55cc94748d6bfd2e125d8baf5f819d9e15dc97b88ae1d110f4ff3c"
-NODE_SHA256_ARM64="0689867330905fb1ee6829d0b368ede0077aca0f4fb91b7bff395457e320a91d"
+NODE_SHA256_AMD64="c96a9917d15f8487b36c8075d941570735822b931fb3bed18a2f500465847483"
+NODE_SHA256_ARM64="daaab85e074bd1d2b47e0491f4d33c6349199363258ad59c71c84e5b3f24fd03"
 NODE_BINARY="${NODE_BINARY:-}"                   # explicit local development build only
 AWG_ENABLE="${AWG_ENABLE:-}"                     # new nodes with TUN: on; existing nodes: keep
 AWG_PORT="${AWG_PORT:-}"                         # automatic UDP port, kept across upgrades
@@ -250,10 +251,11 @@ SUB_PORT="${SUB_PORT:-}"
 SUB_CERT="${SUB_CERT:-}"
 SUB_KEY="${SUB_KEY:-}"
 SUB_CONFIG="${SCANNER_DIR}/feeds.conf"
+SUB_ACME="${SCANNER_DIR}/feeds-acme"
 SUB_GRANTS="${SCANNER_DIR}/feeds"
 SUB_DIR="/var/lib/veiltrium-feeds"
 SUB_GROUP=veiltrium-feeds
-SUB_ACTIVE=0
+SUB_ACTIVE=0; SUB_AUTO=0; SUB_FIRST=0; SUB_SAVED=""; SUB_FIXED=""; SUB_READY=0; FEED_CREATED=0
 AWG_ACTIVE=0; AWG_LISTEN=""; AWG_LINK_MTU=""; AWG_IPV4=""; AWG_IPV6=""
 AWG_DEV=""; AWG_DEV6=""; AWG_PEERS=0
 RU_READY=0; RU_DATE=""

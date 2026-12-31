@@ -136,6 +136,7 @@ status_json() {
     local svc st="" vh vx vt os report n scan ru tr
     local -a services=(hysteria-server xray trusttunnel)
     if (( AWG_ACTIVE )); then services+=(veiltrium-awg); fi
+    if (( SUB_ACTIVE )); then services+=(veiltrium-feeds veiltrium-feeds-refresh.timer); fi
     for svc in "${services[@]}"; do
         st+="${svc}=$(systemctl is-active "${svc}" 2>/dev/null || true)"$'\n'
     done
