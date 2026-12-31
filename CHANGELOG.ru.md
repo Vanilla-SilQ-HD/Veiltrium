@@ -11,7 +11,9 @@
 - У веб-панели свои версии (`panel-vX.Y.Z`, см. [Веб-панель](#веб-панель)). Каждый релиз
   установщика закрепляет ровно один релиз панели по SHA-256.
 
-## В разработке
+## [2026-12-31] - 2026-12-31
+
+Панель и серверный компонент 0.4.0
 
 - Подписки работают без домена на постоянном публичном IPv4. При первой установке подтвердите выпуск сертификата Let’s Encrypt или задайте `SUB_DOMAIN=auto`. Разрешите входящие подключения к TCP-порту 80 и порту HTTPS (по умолчанию 9443). IP попадёт в открытый журнал сертификатов.
 - Установщик выдаёт личный QR и ссылку для `main`. В sing-box обновления идут напрямую только к IP и TCP-порту подписки. При смене IP удалите адрес со всех устройств и выдайте новые ссылки.
@@ -404,6 +406,7 @@ TrustTunnel на Ubuntu с упором на безопасность: офиц�
 - Первый релиз: «Обзор» и «Клиенты» (ссылки, QR-коды, JSON для AWG Manager, добавление,
   отзыв), только loopback и вход по паролю.
 
+[2026-12-31]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30.1...v2026.12.31
 [2026-12-30.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30...v2026.12.30.1
 [2026-11-26]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.25...v2026.11.26
 [2026-11-25]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.11.11...v2026.11.25
@@ -421,6 +424,7 @@ TrustTunnel на Ubuntu с упором на безопасность: офиц�
 [2026-10-13.3]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13.1...v2026.10.13.3
 [2026-10-13.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.10.13...v2026.10.13.1
 [2026-10-13]: https://github.com/Vanilla-SilQ-HD/Veiltrium/tree/v2026.10.13
+[0.4.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.3.0...panel-v0.4.0
 [0.3.0]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.2...panel-v0.3.0
 [0.2.2]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.1...panel-v0.2.2
 [0.2.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/panel-v0.2.0...panel-v0.2.1
