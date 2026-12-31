@@ -8,7 +8,7 @@ English | [Русский](README.ru.md)
 
 Automatic setup of Hysteria 2, VLESS Reality, TrustTunnel and AmneziaWG 3.1 on Ubuntu.
 
-[![release](https://img.shields.io/github/v/tag/Vanilla-SilQ-HD/Veiltrium?filter=v*&label=release&style=flat-square)](https://github.com/Vanilla-SilQ-HD/Veiltrium/tags)
+[![release](https://img.shields.io/github/v/release/Vanilla-SilQ-HD/Veiltrium?filter=v*&label=release&style=flat-square)](https://github.com/Vanilla-SilQ-HD/Veiltrium/releases/latest)
 [![checks](https://img.shields.io/github/actions/workflow/status/Vanilla-SilQ-HD/Veiltrium/fast.yml?branch=main&label=checks&style=flat-square)](https://github.com/Vanilla-SilQ-HD/Veiltrium/actions/workflows/fast.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![platform](https://img.shields.io/badge/platform-Ubuntu%2024.04%20%7C%2026.04-lightgrey?style=flat-square)](#supported-systems)
@@ -606,9 +606,9 @@ bash veiltrium.sh --check-update      # is a newer release out? (--json - for JS
 bash veiltrium.sh --update            # download it, check it, ask, then run it as a normal install
 ```
 
-- `--check-update` reads the release feed of this repository (installer tags `vYYYY.MM.DD[.N]` only; panel tags are ignored) and compares it numerically with the installed version.
-- `--update` downloads `veiltrium.sh` and its detached signature from the tag's GitHub release into private files, checks the OpenSSL signature with the public key pinned in the installed script, verifies the exact version (`SCRIPT_VERSION` equal to the tag, a complete file and `bash -n`), shows `current -> new` and asks you to type `yes` (`VT_YES=1` skips the question). It replaces nothing itself: it runs the new script as an ordinary install with your environment, which refreshes the installed copy as usual (keys, passwords and clients are kept). A missing key/signature, a bad signature or a version mismatch refuses the update.
-- The signing key is configured by the repository maintainer as described in `RELEASING.md`; it is not downloaded at update time. HTTPS remains the transport, but no longer the only release check.
+- Both commands use the GitHub Releases API and `jq` to find the newest published, stable installer (`vYYYY.MM.DD[.N]`). They ignore tags still in CI, drafts, prereleases and panel releases. If an upload is missing or still returns 404, the previous complete release remains available.
+- For a newer release, both commands download `veiltrium.sh`, `veiltrium.sh.sig` and `SHA256SUMS` into a private directory. They verify the hashes, the OpenSSL signature with the public key built into the installer, the script version and Bash syntax before offering an update. A failed API request or integrity check stops the command.
+- `--check-update` removes the downloads without running the script. `--update` shows `current -> new` and asks you to type `yes` (`VT_YES=1` skips the question). It runs the verified copy as a normal installation, keeping your keys, passwords and clients. See [RELEASING.md](RELEASING.md) for signing details.
 
 </details>
 
