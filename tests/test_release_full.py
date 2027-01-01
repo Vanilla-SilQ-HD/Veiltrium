@@ -18,7 +18,8 @@ FINISHED = "2027-01-01T03:00:00Z"
 def job(name, steps=()):
     return {
         "name": name, "run_id": 25, "run_attempt": 1, "head_sha": HEAD,
-        "status": "completed", "conclusion": "success", "completed_at": FINISHED,
+        "status": "completed", "conclusion": "success",
+        "started_at": "2027-01-01T02:05:00Z", "completed_at": FINISHED,
         "labels": ["ubuntu-26.04" if "26.04" in name else "ubuntu-24.04"],
         "steps": [{"name": s, "status": "completed", "conclusion": "success"} for s in sorted(steps)],
     }
@@ -37,6 +38,7 @@ class ReleaseFull(unittest.TestCase):
         self.run_info = {
             "id": 25, "run_number": 12, "run_attempt": 1, "head_sha": HEAD,
             "path": ".github/workflows/integration.yml", "event": "pull_request",
+            "run_started_at": "2027-01-01T02:00:00Z",
             "status": "completed", "conclusion": "success", "updated_at": FINISHED,
             "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
             "pull_requests": [], "referenced_workflows": [self.ref],
@@ -133,6 +135,18 @@ class ReleaseFull(unittest.TestCase):
         self.reject(self.jobs[4], name=self.jobs[3]["name"])
         self.jobs.pop()
         with self.assertRaises(policy.NeedFull):
+            self.verify()
+
+    def test_partial_rerun_relabels_old_jobs_with_the_new_attempt_number(self):
+        self.run_info["run_attempt"] = 2
+        for item in self.jobs:
+            item["run_attempt"] = 2
+        self.responses["actions/runs/25/attempts/2/jobs?per_page=100"] = self.responses.pop(
+            "actions/runs/25/attempts/1/jobs?per_page=100")
+        self.assertIn("/attempts/2", self.verify())
+        self.reject(self.jobs[-1], started_at="2027-01-01T01:45:00Z", completed_at="2027-01-01T03:01:00Z")
+        self.jobs[4].update(started_at="2027-01-01T01:00:00Z", completed_at="2027-01-01T01:59:55Z")
+        with self.assertRaisesRegex(policy.NeedFull, "partial rerun"):
             self.verify()
 
     def test_only_published_binaries_and_complete_suite(self):

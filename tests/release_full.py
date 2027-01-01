@@ -60,15 +60,19 @@ def verify_jobs(response, run, now):
     jobs = response["jobs"]
     require(response["total_count"] == len(jobs) == len(REQUIRED_JOBS)
             and {j["name"] for j in jobs} == REQUIRED_JOBS, "incomplete FULL job set")
+    started, finished = timestamp(run["run_started_at"]), timestamp(run["updated_at"])
     for job in jobs:
         name = job["name"]
         require(job["run_id"] == run["id"] and job["run_attempt"] == run["run_attempt"]
                 and job["head_sha"] == run["head_sha"] and job["status"] == "completed"
                 and job["conclusion"] == "success", "job failed, skipped or from a different run")
+        # GitHub assigns the new attempt number even to jobs copied from a partial rerun.
+        completed = timestamp(job["completed_at"])
+        require(started <= timestamp(job["started_at"]) <= completed <= finished,
+                "partial rerun or inconsistent job times")
         if name not in INSTALLS and name != UPGRADE:
             continue
-        require(now - MAX_AGE <= timestamp(job["completed_at"]) <= timestamp(run["updated_at"]),
-                "FULL is stale or has inconsistent job times")
+        require(now - MAX_AGE <= completed, "FULL is stale")
         os_label = "ubuntu-26.04" if name == INSTALLS[1] else "ubuntu-24.04"
         require(job["labels"] == [os_label], "unexpected runner")
         passed = {s["name"] for s in job["steps"] if s["conclusion"] == "success"}
