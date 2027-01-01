@@ -26,7 +26,7 @@ class Routing(unittest.TestCase):
 
     def test_installer_and_full_only_files_require_full(self):
         for path in ("veiltrium.sh", "tools/keenetic-vpn-probe.sh", ".github/workflows/panel-release.yml",
-                     ".github/workflows/installer-release.yml", "tests/reselect-ci.sh", "tests/probe-ci.sh",
+                     ".github/workflows/installer-release.yml", "tests/release_full.py", "tests/reselect-ci.sh", "tests/probe-ci.sh",
                      "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan(["README.md", path])['profile'], "full")
@@ -46,7 +46,8 @@ class Routing(unittest.TestCase):
         self.assertEqual(plan(["tools/new-installer.sh"])['profile'], "full")
 
     def test_unit_tests_do_not_launch_system_suites(self):
-        self.assertEqual(plan(["tests/unit-cli.sh", "tests/lib/awg-fixture.sh", "tests/lib/subscriptions.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"])['profile'], "fast")
+        self.assertEqual(plan(["tests/unit-cli.sh", "tests/lib/awg-fixture.sh", "tests/lib/subscriptions.sh",
+                               "tests/ci_policy.py", "tests/test_ci_policy.py", "tests/test_release_full.py"])['profile'], "fast")
 
     def test_empty_diff_needs_no_system_install(self):
         self.assertEqual(plan([])['profile'], "fast")

@@ -8,7 +8,7 @@ import re
 import subprocess
 
 CRITICAL = {
-    "veiltrium.sh", "tools/keenetic-vpn-probe.sh",
+    "veiltrium.sh", "tools/keenetic-vpn-probe.sh", "tests/release_full.py",
     ".github/workflows/panel-release.yml", ".github/workflows/installer-release.yml",
     "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh",
 }
@@ -17,7 +17,10 @@ CI_WORKFLOWS = {
     ".github/workflows/integration.yml", ".github/workflows/dependencies.yml",
     ".github/actionlint.yaml",
 }
-FAST_TESTS = {"tests/fast.sh", "tests/unit.sh", "tests/lib/awg-fixture.sh", "tests/lib/subscriptions.sh", "tests/ci_policy.py", "tests/test_ci_policy.py"}
+FAST_TESTS = {
+    "tests/fast.sh", "tests/unit.sh", "tests/lib/awg-fixture.sh", "tests/lib/subscriptions.sh",
+    "tests/ci_policy.py", "tests/test_ci_policy.py", "tests/test_release_full.py",
+}
 
 
 def risk(path):

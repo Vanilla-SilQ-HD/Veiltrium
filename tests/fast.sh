@@ -95,7 +95,7 @@ else
 fi
 
 if have python3; then
-    run python3 -m unittest discover -s tests -p test_ci_policy.py
+    run python3 -m unittest discover -s tests -p 'test_*.py'
 else
     SKIPPED+=("CI policy tests (need python3)")
 fi

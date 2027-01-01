@@ -12,7 +12,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check installer version and release notes before running FULL
+        with:
+          persist-credentials: false
+      - name: Check installer version and release notes
         run: |
           set -euo pipefail
           version="$(sed -n 's/^SCRIPT_VERSION="\(.*\)"$/\1/p' veiltrium.sh)"
@@ -27,15 +29,36 @@ jobs:
           set -euo pipefail
           test -n "$VT_RELEASE_PRIVATE_KEY"
           test -n "$VT_RELEASE_PUBLIC_KEY"
-          printf '%s\n' "$VT_RELEASE_PRIVATE_KEY" > private.pem
-          printf '%s\n' "$VT_RELEASE_PUBLIC_KEY" > configured.pem
-          chmod 600 private.pem
-          openssl pkey -in private.pem -pubout -out derived.pem
-          cmp configured.pem derived.pem
-          grep -F -- "$(cat configured.pem)" veiltrium.sh >/dev/null
+          # Compare the entire pinned PEM, including the key body.
+          printf '%s\n' "$VT_RELEASE_PUBLIC_KEY" > "$RUNNER_TEMP/configured.pem"
+          printf '%s\n' "$VT_RELEASE_PRIVATE_KEY" | openssl pkey -pubout | cmp - "$RUNNER_TEMP/configured.pem"
+          sed -n '/^UPDATE_PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----"$/p' veiltrium.sh |
+            sed 's/^UPDATE_PUBLIC_KEY_PEM="//; s/"$//' | cmp - "$RUNNER_TEMP/configured.pem"
+
+  full_plan:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reuse: ${{ steps.verify.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the merged PR's FULL against the release tree
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ vars.VT_FORCE_RELEASE_FULL }}
+        run: python3 -I tests/release_full.py
 
   test:
-    needs: preflight
+    needs: full_plan
+    if: ${{ needs.full_plan.outputs.reuse != 'true' }}
     uses: ./.github/workflows/e2e.yml
     with:
       profile: full
@@ -46,13 +69,21 @@ jobs:
     uses: ./.github/workflows/fast.yml
 
   publish:
-    needs: [test, fast]
+    needs: [preflight, full_plan, test, fast]
+    # A skipped system suite is valid only for a positively verified PR run.
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success' &&
+          needs.full_plan.result == 'success' && needs.fast.result == 'success' &&
+          (needs.test.result == 'success' ||
+           (needs.full_plan.outputs.reuse == 'true' && needs.test.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Sign and verify the installer
         env:
           VT_RELEASE_PRIVATE_KEY: ${{ secrets.VT_RELEASE_PRIVATE_KEY }}
@@ -61,11 +92,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp veiltrium.sh dist/
-          printf '%s\n' "$VT_RELEASE_PRIVATE_KEY" > private.pem
-          printf '%s\n' "$VT_RELEASE_PUBLIC_KEY" > public.pem
-          chmod 600 private.pem
-          openssl dgst -sha256 -sign private.pem -out dist/veiltrium.sh.sig dist/veiltrium.sh
-          openssl dgst -sha256 -verify public.pem -signature dist/veiltrium.sh.sig dist/veiltrium.sh
+          printf '%s\n' "$VT_RELEASE_PUBLIC_KEY" > "$RUNNER_TEMP/public.pem"
+          printf '%s\n' "$VT_RELEASE_PRIVATE_KEY" |
+            openssl dgst -sha256 -sign /dev/stdin -out dist/veiltrium.sh.sig dist/veiltrium.sh
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/public.pem" -signature dist/veiltrium.sh.sig dist/veiltrium.sh
           cd dist && sha256sum veiltrium.sh veiltrium.sh.sig > SHA256SUMS
       - name: Extract release notes
         run: |
@@ -82,6 +112,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" dist/veiltrium.sh dist/veiltrium.sh.sig dist/SHA256SUMS \
             --verify-tag --title "Veiltrium ${GITHUB_REF_NAME#v}" --latest=true \
             --notes-file "$RUNNER_TEMP/release-notes.md"
