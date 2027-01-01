@@ -58,7 +58,9 @@ Do not edit release assets after publication. Make a new tag for any change.
 
 The read-only `full_plan` job checks GitHub's records for a single merged PR from this repository to `main`. The latest `integration.yml` run for its head must have passed before merge. The tree of the PR test merge recorded for `e2e.yml` must equal the tag's entire tree, including workflows and documentation.
 
-One successful attempt must include both FULL installations (Ubuntu 24.04 and 26.04) and the legacy upgrade with the published components, all completed in the past 24 hours. The component tag must still match the complete `panel/` and `node/` directories. The published binaries for amd64 and arm64 must match all four pinned SHA-256 values. The summary links the qualifying run or explains why a fresh FULL is running.
+One successful attempt must include `full network`, `full reality` and `full clients` on **each** of Ubuntu 24.04 and 26.04, plus the legacy upgrade on Ubuntu 24.04. All seven jobs must use published components and complete within the past 24 hours. Each suite uses a fresh runner. The verifier checks the runner label, common install checks, suite-specific steps and final service checks. If one job fails, its siblings continue so that their results remain available for diagnosis.
+
+The component tag must still match the complete `panel/` and `node/` directories. The published binaries for amd64 and arm64 must match all four pinned SHA-256 values. The summary links the qualifying run or explains why a fresh FULL is running.
 
 Manual runs, forks, source builds, partial reruns, newer failed checks, missing evidence and API errors all select a new FULL on the tag. The release consumes no PR artifacts. A skipped FULL allows publishing only when `full_plan` explicitly verified the PR run.
 

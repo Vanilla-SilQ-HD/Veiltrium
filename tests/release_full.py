@@ -9,22 +9,59 @@ from pathlib import Path
 
 
 MAX_AGE = timedelta(hours=24)
-INSTALLS = ("system / full (ubuntu-24.04)", "system / full (ubuntu-26.04)")
+SYSTEMS = ("ubuntu-24.04", "ubuntu-26.04")
+INSTALLS = {f"system / full {suite} ({os_label})": (suite, os_label)
+            for suite in ("network", "reality", "clients") for os_label in SYSTEMS}
 UPGRADE = "system / upgrade from v2026.10.13.1 (ubuntu-24.04)"
 REQUIRED_JOBS = {"plan", "system / validate", *INSTALLS, UPGRADE, "CI policy"}
 PUBLISHED_STEPS = {
+    "Emulate a fresh VPS (sshd with password and root login)",
     "Verify the published panel and node contain this source",
     "Verify the published panel and installed helper",
+    "Record listeners on the preferred Reality port",
     "Install (first run)",
+    "Verify and remember the selected Reality endpoint",
+    "Assertions",
+    "Firewall seen from outside (separate network namespace)",
     "Reboot simulation (cold firewall, sysctl, services)",
-    "Reality site selection, re-selection, rollback, interruption, lock, trial",
-    "Features of 2026-10-20 (traffic, limits, reset, standby, alerts, short command; export, uninstall and import last)",
+    "Hysteria client with the share link (URI)",
+    "Local test sites (Reality candidates, a slow download target)",
+    "Verify services and cleanup after FULL",
+    "Diagnostics",
+}
+CLIENT_TOOLS = {
+    "TrustTunnel client end-to-end",
+    "Router config exactly as delivered (AWG Manager sing-box, key pinning)",
+}
+SUITE_STEPS = {
+    "network": CLIENT_TOOLS | {
+        "AmneziaWG service, real client, forwarding, isolation and key rotation",
+        "What Russia sees (RKN block list, Globalping probes)",
+        "Dual-stack split routing and full tunnel with sing-box and TrustTunnel",
+        "fail2ban bans real failed password logins (from outside)",
+        "Second run changes nothing, restarts nothing, drops no connection, does not reboot",
+        "A failed Hysteria or TrustTunnel change restores the previous settings",
+        "Hysteria and TrustTunnel names are their own saved settings, independent of Reality",
+        "Re-run with a failing Reality check keeps the working node and its link",
+        "Home-network probe (Keenetic simulation with the router's sing-box)",
+        "Non-default Reality and TrustTunnel ports survive a plain re-run",
+    },
+    "reality": {
+        "Reality site selection, re-selection, rollback, interruption, lock, trial",
+    },
+    "clients": CLIENT_TOOLS | {
+        "Added clients (real clients on every protocol, re-run, rollback, revoke)",
+        "Web panel (loopback only, helper, login and CSRF rules, a client change, new password)",
+        "Features of 2026-10-20 (traffic, limits, reset, standby, alerts, short command; export, uninstall and import last)",
+    },
 }
 UPGRADE_STEPS = {
+    "Emulate a fresh VPS",
     "Install the release in use",
     "Upgrade to this version (moves the node to the Veiltrium names)",
     "Verify the published panel after upgrade",
     "Links of the moved node work",
+    "Diagnostics",
 }
 SKIPPED_IN_RELEASE = {
     "Build the web panel of this commit",
@@ -56,6 +93,15 @@ def positive_id(value):
     return value
 
 
+def expected_steps(name):
+    if name == UPGRADE:
+        return UPGRADE_STEPS, set()
+    suite, _ = INSTALLS[name]
+    required = PUBLISHED_STEPS | SUITE_STEPS[suite]
+    skipped = SKIPPED_IN_RELEASE.union(*SUITE_STEPS.values()) - required
+    return required, skipped
+
+
 def verify_jobs(response, run, now):
     jobs = response["jobs"]
     require(response["total_count"] == len(jobs) == len(REQUIRED_JOBS)
@@ -73,16 +119,16 @@ def verify_jobs(response, run, now):
         if name not in INSTALLS and name != UPGRADE:
             continue
         require(now - MAX_AGE <= completed, "FULL is stale")
-        os_label = "ubuntu-26.04" if name == INSTALLS[1] else "ubuntu-24.04"
+        os_label = "ubuntu-24.04" if name == UPGRADE else INSTALLS[name][1]
         require(job["labels"] == [os_label], "unexpected runner")
-        passed = {s["name"] for s in job["steps"] if s["conclusion"] == "success"}
-        skipped = SKIPPED_IN_RELEASE if name in INSTALLS else set()
-        for step in job["steps"]:
-            expected = "skipped" if step["name"] in skipped else "success"
+        required, skipped = expected_steps(name)
+        steps = {step["name"]: step for step in job["steps"]}
+        require(len(steps) == len(job["steps"]) and (required | skipped) <= steps.keys(),
+                f"missing or duplicate steps in {name}")
+        for title, step in steps.items():
+            expected = "skipped" if title in skipped else "success"
             require(step["status"] == "completed" and step["conclusion"] == expected,
-                    "unexpected skipped, failed or source-build step")
-        required = PUBLISHED_STEPS if name in INSTALLS else UPGRADE_STEPS
-        require(required <= passed, "FULL did not verify the published panel and node")
+                    f"unexpected skipped, failed or source-build step in {name}")
 
 
 def component_trees(api, ref):

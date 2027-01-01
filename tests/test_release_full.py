@@ -2,6 +2,7 @@
 from datetime import timedelta
 import os
 from pathlib import Path
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -45,13 +46,14 @@ class ReleaseFull(unittest.TestCase):
         }
         self.runs = {"total_count": 1, "workflow_runs": [self.run_info]}
         self.snapshot = {"sha": MERGE, "tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}]}
-        self.jobs = [job("plan"), job("CI policy"), job("system / validate"),
-                     job("system / full (ubuntu-24.04)", policy.PUBLISHED_STEPS),
-                     job("system / full (ubuntu-26.04)", policy.PUBLISHED_STEPS),
-                     job("system / upgrade from v2026.10.13.1 (ubuntu-24.04)", policy.UPGRADE_STEPS)]
-        for install in self.jobs[3:5]:
+        self.jobs = [job("plan"), job("CI policy"), job("system / validate")]
+        for name in policy.INSTALLS:
+            required, skipped = policy.expected_steps(name)
+            install = job(name, required)
             install["steps"].extend({"name": s, "status": "completed", "conclusion": "skipped"}
-                                    for s in sorted(policy.SKIPPED_IN_RELEASE))
+                                    for s in sorted(skipped))
+            self.jobs.append(install)
+        self.jobs.append(job("system / upgrade from v2026.10.13.1 (ubuntu-24.04)", policy.UPGRADE_STEPS))
         self.panel = {"tag_name": "panel-v0.4.0", "published_at": FINISHED,
                       "draft": False, "prerelease": False, "assets": []}
         self.script = 'PANEL_VERSION="panel-v0.4.0"\n'
@@ -67,7 +69,7 @@ class ReleaseFull(unittest.TestCase):
             f"commits/{SQUASH}/pulls?per_page=100": [self.pr],
             f"actions/workflows/integration.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100": self.runs,
             f"git/commits/{MERGE}": self.snapshot,
-            "actions/runs/25/attempts/1/jobs?per_page=100": {"total_count": 6, "jobs": self.jobs},
+            "actions/runs/25/attempts/1/jobs?per_page=100": {"total_count": len(self.jobs), "jobs": self.jobs},
             "releases/tags/panel-v0.4.0": self.panel,
         }
         for ref in (TREE, "refs/tags/panel-v0.4.0"):
@@ -137,6 +139,19 @@ class ReleaseFull(unittest.TestCase):
         with self.assertRaises(policy.NeedFull):
             self.verify()
 
+    def test_require_every_suite_on_each_os_and_reject_the_old_layout(self):
+        names = {f"system / full {suite} (ubuntu-{os_version})"
+                 for suite in ("network", "reality", "clients") for os_version in ("24.04", "26.04")}
+        self.assertEqual(set(policy.INSTALLS), names)
+        for item in self.jobs[3:-1]:
+            other = "ubuntu-26.04" if "24.04" in item["name"] else "ubuntu-24.04"
+            self.reject(item, name=f"system / full ({other})", labels=[other])
+            self.reject(item, steps=item["steps"][1:], started_at="2027-01-01T01:58:00Z")
+            self.reject(item, steps=item["steps"] + [item["steps"][0]])
+        self.reject(self.jobs[3], steps=self.jobs[5]["steps"])
+        self.reject(self.jobs[5], steps=self.jobs[7]["steps"])
+        self.reject(self.jobs[7], steps=self.jobs[3]["steps"])
+
     def test_partial_rerun_relabels_old_jobs_with_the_new_attempt_number(self):
         self.run_info["run_attempt"] = 2
         for item in self.jobs:
@@ -181,7 +196,7 @@ class ReleaseFull(unittest.TestCase):
     def test_job_contract_still_exists_in_workflows(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         suite = (workflows / "e2e.yml").read_text(encoding="utf-8")
-        for name in policy.PUBLISHED_STEPS | policy.UPGRADE_STEPS | policy.SKIPPED_IN_RELEASE:
+        for name in policy.UPGRADE_STEPS:
             self.assertIn(f"- name: {name}\n", suite)
         release = (workflows / "installer-release.yml").read_text(encoding="utf-8")
         self.assertIn("needs.full_plan.outputs.reuse != 'true'", release)
@@ -189,3 +204,40 @@ class ReleaseFull(unittest.TestCase):
         for job_name in ("preflight", "full_plan", "fast", "test"):
             self.assertIn(f"needs.{job_name}.result == 'success'", release)
         self.assertIn("!cancelled()", release)
+
+    def test_workflow_routes_all_named_steps_to_the_expected_suites(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/e2e.yml"
+        install = path.read_text(encoding="utf-8").split("\n  install:\n")[1].split("\n  upgrade:\n")[0]
+        self.assertIn("fail-fast: false", install)
+        self.assertNotIn("continue-on-error:", install)
+        self.assertIn("""fromJSON(inputs.profile == 'integration' && '["integration"]' || '["network","reality","clients"]')""", install)
+        self.assertIn("""fromJSON(inputs.profile == 'integration' && '["ubuntu-24.04"]' || '["ubuntu-26.04","ubuntu-24.04"]')""", install)
+        # Match only the simple conditions used by this workflow. New conditions need a coverage review.
+        steps = re.findall(r"^      - name: (.+)\n(?:        if: (.+)\n)?", install, re.M)
+        self.assertEqual(len(steps), len(dict(steps)))
+        for name, (suite, _) in policy.INSTALLS.items():
+            active = {"", "always()", "${{ inputs.release_panel }}", "${{ inputs.profile == 'full' }}",
+                      "${{ matrix.suite == '" + suite + "' }}",
+                      "${{ matrix.suite == '" + suite + "' || matrix.suite == 'integration' }}"}
+            if suite != "reality":
+                active.add("${{ matrix.suite != 'reality' }}")
+            passed, skipped = policy.expected_steps(name)
+            self.assertEqual({title for title, cond in steps if cond in active}, passed)
+            self.assertEqual({title for title, cond in steps if cond not in active}, skipped)
+
+        integration = {"", "always()", "${{ inputs.release_panel }}", "${{ inputs.profile == 'integration' }}",
+                       "${{ matrix.suite != 'reality' }}",
+                       "${{ matrix.suite == 'network' || matrix.suite == 'integration' }}",
+                       "${{ matrix.suite == 'clients' || matrix.suite == 'integration' }}"}
+        common = policy.PUBLISHED_STEPS - {
+            "Reboot simulation (cold firewall, sysctl, services)",
+            "Local test sites (Reality candidates, a slow download target)",
+            "Verify services and cleanup after FULL",
+        }
+        self.assertEqual({title for title, cond in steps if cond in integration}, common | policy.CLIENT_TOOLS | {
+            "AmneziaWG service, real client, forwarding, isolation and key rotation",
+            "Dual-stack split routing and full tunnel with sing-box and TrustTunnel",
+            "Added clients (real clients on every protocol, re-run, rollback, revoke)",
+            "Web panel (loopback only, helper, login and CSRF rules, a client change, new password)",
+            "Standby state and device bundles (integration)",
+        })
