@@ -119,11 +119,39 @@ sed -i 's/^R_STATS_PORT=.*/R_STATS_PORT=abc/' "${XRAY_STATE}"
 load_reality_state
 check "${R_STATS_PORT}|${R_SITE}" "|www.amazon.com" "a damaged Xray counter port is dropped, the keys stay"
 
-# ---- stats_port_pick (ss stubbed: nothing listens) ----------------------------------------
+# ---- loopback port selection ---------------------------------------------------------------
 STUB="${T}/stub"; install -d "${STUB}"
-printf '#!/bin/sh\nif [ -n "${STUB_SS:-}" ]; then printf "%%s\\n" "$STUB_SS"; fi\nexit 0\n' > "${STUB}/ss"
-chmod +x "${STUB}/ss"
-OLDPATH="${PATH}"; PATH="${STUB}:${PATH}"
+ss() {
+    [[ "$2" =~ ^sport\ =\ :[0-9]{1,5}$ ]] || return 2
+    if [[ "${STUB_PORTS:-}" == error ]]; then return 1; fi
+    case "$1" in
+        -Htanp) printf '%s' "${STUB_SS:-}" ;;
+        -Htaun)
+            case "${STUB_PORTS:-}" in
+                busy) printf 'tcp ESTAB 0 0 127.0.0.1:%s 127.0.0.1:443\n' "${2##*:}" ;;
+                retry)
+                    if [[ ! -s "${T}/busy-port" ]]; then printf '%s' "${2##*:}" > "${T}/busy-port"; fi
+                    if [[ "${2##*:}" == "$(cat "${T}/busy-port")" ]]; then printf 'tcp TIME-WAIT\n'; fi ;;
+            esac ;;
+        *) return 2 ;;
+    esac
+}
+p="$(STUB_PORTS=retry free_port)"
+check "$([[ -s "${T}/busy-port" && "${p}" =~ ^[0-9]{5}$ && "${p}" != "$(cat "${T}/busy-port")" ]] && echo new)" new "a port in TIME_WAIT is replaced"
+for state in busy error; do
+    p="$(STUB_PORTS="$state" free_port 2>/dev/null)"
+    check "$?|$p" '1|' "no unchecked fallback ($state)"
+    p="$(STUB_PORTS="$state" stats_port_pick '' hysteria 443 2>/dev/null)"
+    check "$?|$p" '1|' "statistics port selection propagates $state"
+done
+p="$(STUB_PORTS=error stats_port_pick 34567 hysteria 443 2>/dev/null)"
+check "$?|$p" '1|' "a failed socket lookup cannot approve a saved port"
+for invalid in 0 65536 99999 00111; do
+    p="$(stats_port_pick "$invalid" hysteria 443)"
+    check "$([[ "${p}" =~ ^[234][0-9]{4}$ ]] && echo new)" new "an invalid saved port ($invalid) is replaced"
+done
+p="$(STUB_SS='ESTAB 0 0 127.0.0.1:34567 127.0.0.1:443 users:(("hysteria",pid=1,fd=3))' stats_port_pick 34567 hysteria 443)"
+check "$([[ "${p}" =~ ^[0-9]{5}$ && "${p}" != 34567 ]] && echo new)" new "an outgoing socket is not a statistics listener"
 check "$(stats_port_pick 34567 hysteria 443 8443)" 34567 "a saved free port is kept"
 p="$(stats_port_pick 34567 hysteria 34567 443)"
 check "$([[ "${p}" =~ ^[0-9]{4,5}$ && "${p}" != 34567 ]] && echo new)" new "a saved port that is on the avoid list is replaced"
@@ -132,7 +160,7 @@ check "$([[ "${p}" != 34567 ]] && echo new)" new "a saved port held by another p
 check "$(STUB_SS='LISTEN 0 4096 127.0.0.1:34567 users:(("hysteria",pid=1,fd=3))' stats_port_pick 34567 hysteria 443)" 34567 "a saved port held by the proxy itself is kept"
 p="$(stats_port_pick "" xray 443)"
 check "$([[ "${p}" =~ ^[0-9]{4,5}$ ]] && echo port)" port "no saved port: a new one"
-PATH="${OLDPATH}"
+unset -f ss
 
 # ---- the collector -------------------------------------------------------------------------
 # curl and xray are stubs that print what the fixtures say; curl keeps its arguments and stdin.
