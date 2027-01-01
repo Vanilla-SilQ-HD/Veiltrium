@@ -871,30 +871,33 @@ wait_tcp_port() {   # $1 = port on loopback
     done
     return 1
 }
-free_port() {   # a TCP/UDP port nobody listens on
-    local p _
-    for _ in $(seq 1 50); do
+free_port() {   # unused TCP/UDP port, excluding any ports passed as arguments
+    local p sockets first last attempt
+    read -r first last < /proc/sys/net/ipv4/ip_local_port_range || return 1
+    for (( attempt=0; attempt<50; attempt++ )); do
         p=$(( 20000 + RANDOM % 30000 ))
-        if [[ -z "$(ss -Htuln "sport = :${p}" 2>/dev/null || true)" ]]; then printf '%s' "${p}"; return 0; fi
+        [[ " $* " != *" ${p} "* ]] || continue
+        # Prefer ports outside the kernel's outgoing range. Some hosts cover the whole pool.
+        if (( attempt < 40 && p >= first && p <= last )); then continue; fi
+        # Outgoing connections and TIME_WAIT can block a bind even without a listener.
+        sockets="$(ss -Htaun "sport = :${p}")" || return 1
+        if [[ -z "${sockets}" ]]; then printf '%s' "${p}"; return 0; fi
     done
-    printf '%s' 39871
+    printf 'Could not find a free loopback port.\n' >&2
+    return 1
 }
 # Loopback port of a proxy's statistics endpoint: $1 = the saved one (kept if nothing else uses
 # it: free, or held by the process $2), else a new free port. $3... = ports to avoid.
 stats_port_pick() {
-    local saved="$1" proc="$2" p listener _
+    local saved="$1" proc="$2" listener
     shift 2
-    if [[ "${saved}" =~ ^[0-9]{1,5}$ && " $* " != *" ${saved} "* ]]; then
-        listener="$(ss -Htlnp "sport = :${saved}" 2>/dev/null || true)"
-        if [[ -z "${listener}" || "${listener}" == *"\"${proc}\""* ]]; then printf '%s' "${saved}"; return 0; fi
+    if [[ "${saved}" =~ ^[1-9][0-9]{0,4}$ && " $* " != *" ${saved} "* ]] && (( saved <= 65535 )); then
+        listener="$(ss -Htanp "sport = :${saved}")" || return 1
+        if [[ -z "${listener}" ]] || grep '^LISTEN ' <<<"${listener}" | grep -F "\"${proc}\"" >/dev/null; then
+            printf '%s' "${saved}"; return 0
+        fi
     fi
-    p=""
-    for _ in $(seq 1 50); do
-        p="$(free_port)"
-        if [[ " $* " != *" ${p} "* ]]; then break; fi
-    done
-    printf '%s' "${p}"
-    return 0
+    free_port "${saved}" "$@"
 }
 stop_pid() {   # $1 = pid (may be empty)
     if [[ -n "${1:-}" ]]; then
