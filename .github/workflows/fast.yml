@@ -34,8 +34,8 @@ jobs:
             -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
           printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
           sudo rm -rf /var/lib/apt/lists/*
-          sudo apt-get -q update >/dev/null
-          sudo apt-get -q install -y busybox jq shellcheck >/dev/null
+          python3 -I tests/ci_packages.py update
+          sudo apt-get -o Acquire::Retries=2 -q install -y busybox jq shellcheck >/dev/null
       - name: Validate workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
       - name: Fast checks (including one panel build and Go tests)
@@ -62,14 +62,21 @@ jobs:
           path: panel/web/dist
       - name: Install locked test and preview dependencies
         run: |
+          npm ci --prefix panel/web --ignore-scripts --no-audit --no-fund
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium system dependencies
+        run: |
           sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
             -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
           printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
           sudo rm -rf /var/lib/apt/lists/*
-          npm ci --prefix panel/web --ignore-scripts --no-audit --no-fund
-          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
-          sudo apt-get -q update
-          cd tests/browser && npx playwright install --with-deps chromium
+          # Playwright runs apt-get update itself. Keep one bounded retry loop.
+          conf=$(sudo mktemp /etc/apt/apt.conf.d/99veiltrium-ci-XXXXXXXX)
+          trap 'sudo rm -f -- "$conf"' EXIT
+          printf 'Acquire::Retries "0";\nAPT::Update::Error-Mode "any";\n' | sudo tee "$conf"
+          python3 -I tests/ci_packages.py browser
+      - name: Download Chromium
+        run: tests/browser/node_modules/.bin/playwright install chromium
       - name: Browser regressions (desktop/mobile, EN/RU)
         run: npm test --prefix tests/browser
       - name: Failed browser traces and screenshots (synthetic accounts only)

@@ -9,6 +9,7 @@ import subprocess
 
 CRITICAL = {
     "veiltrium.sh", "tools/keenetic-vpn-probe.sh", "tests/release_full.py",
+    "tests/publish_release.py", "tests/ci_packages.py",
     ".github/workflows/panel-release.yml", ".github/workflows/installer-release.yml",
     "tests/reselect-ci.sh", "tests/probe-ci.sh", "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh",
 }
@@ -20,6 +21,7 @@ CI_WORKFLOWS = {
 FAST_TESTS = {
     "tests/fast.sh", "tests/unit.sh", "tests/lib/awg-fixture.sh", "tests/lib/subscriptions.sh",
     "tests/ci_policy.py", "tests/test_ci_policy.py", "tests/test_release_full.py",
+    "tests/test_publish_release.py", "tests/test_ci_packages.py",
 }
 
 

@@ -13,7 +13,7 @@ sudo systemctl mask --runtime --now apt-daily.timer apt-daily-upgrade.timer
 sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
     -exec sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|https://archive.ubuntu.com/ubuntu|g' {} +
 printf 'https://archive.ubuntu.com/ubuntu\n' | sudo tee /etc/apt/apt-mirrors.txt
-sudo apt-get -q update
+python3 -I tests/ci_packages.py update
 
 # Firefox can require the Snap Store. PHP-FPM's postinst can race the systemd
 # restart during full-upgrade. Refresh installed FPM packages separately first.
