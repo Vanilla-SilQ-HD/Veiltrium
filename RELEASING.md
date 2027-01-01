@@ -54,6 +54,16 @@ Until these steps are complete, `veiltrium --update` refuses to run a new script
 
 Do not edit release assets after publication. Make a new tag for any change.
 
+### Temporary failures
+
+CI retries individual operations within the running job. A warning identifies each retry. APT index refresh and Playwright's Chromium system dependency setup get up to three attempts for recognized network failures, with 5 and 10 second delays. A missing `Release` file alone fails immediately. npm and Chromium downloads keep their own retry policies. Tests, builds, signing, checksum checks and FULL selection run as before.
+
+Installer and panel publication use the same [publisher](tests/publish_release.py). Each GitHub request gets up to three attempts for temporary network errors, HTTP 408, 429, 500, 502, 503, 504 or an explicit rate limit. The publisher respects GitHub's retry delay and stops if it exceeds two minutes. Authentication, certificate, signature and integrity failures block the release.
+
+The publisher checks the pushed tag before each write. It stages files in a draft for that Actions run and commit. After a lost response it reads the release back, including after the last attempt. A matching upload is reused. Publication requires the exact file list, sizes and SHA-256 digests. The publisher never overwrites or deletes assets. An identical public release needs no changes.
+
+If GitHub remains unavailable, inspect the run and draft before manually rerunning failed jobs in the **same run**. That rerun can resume a matching draft. A different run, moved tag, duplicate draft, incomplete upload (`starter`), missing digest or conflicting file requires investigation. Never bypass these checks or move a published tag.
+
 ### When the PR's FULL qualifies
 
 The read-only `full_plan` job checks GitHub's records for a single merged PR from this repository to `main`. The latest `integration.yml` run for its head must have passed before merge. The tree of the PR test merge recorded for `e2e.yml` must equal the tag's entire tree, including workflows and documentation.

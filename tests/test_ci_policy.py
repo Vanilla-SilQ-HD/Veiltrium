@@ -13,6 +13,7 @@ from ci_policy import changed_files, plan, release_metadata_changed
 class Routing(unittest.TestCase):
     def test_docs_and_frontend_need_fast_only(self):
         self.assertEqual(plan(["README.ru.md", "panel/web/src/lib/Overview.svelte", "tests/browser/setup.spec.mjs"])['profile'], "fast")
+        self.assertEqual(plan(["tests/test_ci_packages.py", "tests/test_publish_release.py"])["profile"], "fast")
 
     def test_backend_and_client_checks_need_integration(self):
         for path in ("tools/awg-linux.py", "panel/server.go", "panel/helper.go", "tests/panel-ci.sh", "tests/features-ci.sh",
@@ -27,6 +28,7 @@ class Routing(unittest.TestCase):
     def test_installer_and_full_only_files_require_full(self):
         for path in ("veiltrium.sh", "tools/keenetic-vpn-probe.sh", ".github/workflows/panel-release.yml",
                      ".github/workflows/installer-release.yml", "tests/release_full.py", "tests/reselect-ci.sh", "tests/probe-ci.sh",
+                     "tests/publish_release.py", "tests/ci_packages.py",
                      "tests/longconn.sh", "tests/sites-setup.sh", "tests/prepare-vps-ci.sh"):
             with self.subTest(path=path):
                 self.assertEqual(plan(["README.md", path])['profile'], "full")

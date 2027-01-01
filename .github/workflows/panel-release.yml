@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   release:
+    concurrency: publish-${{ github.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -57,7 +58,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/veiltrium-{panel,node}-linux-{amd64,arm64} dist/NODE-LICENSES.txt dist/SHA256SUMS \
-            --verify-tag --title "Veiltrium panel and node ${GITHUB_REF_NAME#panel-v}" --latest=false \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
+        run: python3 -I tests/publish_release.py panel
