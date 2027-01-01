@@ -11,6 +11,14 @@ All notable changes to Veiltrium are recorded here. The format follows
 - The web panel has its own versions (`panel-vX.Y.Z`, see [Web panel](#web-panel)). Each
   installer release pins exactly one panel release by SHA-256.
 
+## [2027-01-01.1] - 2027-01-01
+
+Panel and node 0.4.0
+
+- Fixed an intermittent local port conflict during installation, upgrades and diagnostics. Hysteria 2 and Reality checks now avoid ports used by outgoing connections, including recently closed connections in `TIME_WAIT`.
+- The installer keeps valid local statistics ports. If it cannot verify a free port, it stops instead of using an unchecked fallback. Public VPN port settings are unchanged.
+- FULL now runs independent test suites in parallel on Ubuntu 24.04 and 26.04. A release can reuse a successful PR run only when the file tree matches and all seven required jobs passed with the published components within 24 hours.
+
 ## [2027-01-01] - 2027-01-01
 
 Panel and node 0.4.0
@@ -393,6 +401,7 @@ The panel and node share `panel-vX.Y.Z` releases for Linux amd64 and arm64 with 
 - First release: Overview and Clients (links, QR codes, AWG Manager JSON, add, revoke), loopback
   only with password login.
 
+[2027-01-01.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2027.01.01...v2027.01.01.1
 [2027-01-01]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.31...v2027.01.01
 [2026-12-31]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30.1...v2026.12.31
 [2026-12-30.1]: https://github.com/Vanilla-SilQ-HD/Veiltrium/compare/v2026.12.30...v2026.12.30.1
