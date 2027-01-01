@@ -1,6 +1,6 @@
 name: Veiltrium system checks
 # INTEGRATION: one OS, real install, protocol clients, panel and standby state.
-# FULL: both OS versions, all destructive/recovery cases and legacy upgrade.
+# FULL: three independent fresh VPSs per OS, plus a separate legacy upgrade.
 # FAST runs separately; a merge with the same tested file tree needs no repeated FULL.
 on:
   workflow_dispatch:
@@ -60,24 +60,27 @@ jobs:
           fi
 
   install:
-    name: ${{ inputs.profile }} (${{ matrix.os }})
+    name: ${{ inputs.profile == 'full' && format('full {0}', matrix.suite) || 'integration' }} (${{ matrix.os }})
     needs: validate
     if: ${{ !inputs.only_upgrade }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.profile == 'integration' && '["ubuntu-24.04"]' || '["ubuntu-26.04","ubuntu-24.04"]') }}
+        # Never share a firewall, systemd state, credentials or test files between suites.
+        suite: ${{ fromJSON(inputs.profile == 'integration' && '["integration"]' || '["network","reality","clients"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ inputs.profile == 'integration' && 25 || 75 }}
     env:
       # on the runner, needrestart would restart the GitHub agent mid-job
       NEEDRESTART_SUSPEND: "1"
-      GH_TOKEN: ${{ github.token }}
       RELEASE_PANEL: ${{ inputs.release_panel }}
       NODE_BINARY: ${{ !inputs.release_panel && '/tmp/veiltrium-node' || '' }}
       PANEL_BINARY: ${{ !inputs.release_panel && '/tmp/veiltrium-panel' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Emulate a fresh VPS (sshd with password and root login)
         run: bash tests/prepare-vps-ci.sh
@@ -131,6 +134,9 @@ jobs:
         run: bash tests/release-panel-ci.sh
 
       - name: AmneziaWG service, real client, forwarding, isolation and key rotation
+        if: ${{ matrix.suite == 'network' || matrix.suite == 'integration' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tests/amneziawg-ci.sh
 
       - name: Assertions
@@ -237,7 +243,7 @@ jobs:
           test -z "$(sudo find /root /run -maxdepth 1 -name '.veiltrium.*')"
 
       - name: What Russia sees (RKN block list, Globalping probes)
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           sudo grep -E 'RKN block list: [0-9]+ domains' /var/log/veiltrium-install.log
@@ -318,6 +324,9 @@ jobs:
           sudo ip netns exec ext timeout 5 bash -c 'exec 3<>/dev/tcp/192.0.2.1/8443'
 
       - name: TrustTunnel client end-to-end
+        if: ${{ matrix.suite != 'reality' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/ttc
@@ -387,6 +396,9 @@ jobs:
           [ "$code" = 204 ] || { grep -iE 'error|quic|h3|http3|certif' /tmp/ttc.log | head -40; exit 1; }
 
       - name: Router config exactly as delivered (AWG Manager sing-box, key pinning)
+        if: ${{ matrix.suite != 'reality' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release download 44 --repo hoaxisr/awgm-box --pattern 'awgm-box-44-linux-amd64' --dir /tmp/sb
@@ -455,13 +467,14 @@ jobs:
           exit $rc
 
       - name: Dual-stack split routing and full tunnel with sing-box and TrustTunnel
+        if: ${{ matrix.suite == 'network' || matrix.suite == 'integration' }}
         run: |
           ttc="$(find /tmp/ttc -type f -name trusttunnel_client -print -quit)"
           test -x "$ttc"
           sudo unshare --mount --net --pid --fork --mount-proc bash tests/singbox-netns.sh /tmp/sb/sing-box "$ttc"
 
       - name: fail2ban bans real failed password logins (from outside)
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           # The attacker is the external address 192.0.2.2 in the ext namespace (fail2ban
@@ -533,7 +546,7 @@ jobs:
         run: bash tests/sites-setup.sh
 
       - name: Second run changes nothing, restarts nothing, drops no connection, does not reboot
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           KEEP="/etc/hysteria/node.env /etc/hysteria/config.yaml /etc/hysteria/server.crt /etc/hysteria/server.key
@@ -573,7 +586,7 @@ jobs:
           bash tests/longconn.sh finish     # every download completed in full
 
       - name: A failed Hysteria or TrustTunnel change restores the previous settings
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           H_FILES="/etc/hysteria/node.env /etc/hysteria/config.yaml /etc/hysteria/server.crt /etc/hysteria/server.key"
@@ -637,7 +650,7 @@ jobs:
           systemctl is-active hysteria-server trusttunnel
 
       - name: Hysteria and TrustTunnel names are their own saved settings, independent of Reality
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           SITE="$(sudo awk -F= '$1=="R_SITE"{print $2}' /usr/local/etc/xray/reality.env)"
@@ -684,7 +697,7 @@ jobs:
           [ "$code" = 204 ] || { cat /tmp/mig-client.log; exit 1; }
 
       - name: Re-run with a failing Reality check keeps the working node and its link
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           KEEP="/etc/hysteria/node.env /usr/local/etc/xray/reality.env /usr/local/etc/xray/config.json"
@@ -705,15 +718,17 @@ jobs:
           sudo grep -m1 '^vless://' /root/veiltrium/client.txt >/dev/null
 
       - name: Reality site selection, re-selection, rollback, interruption, lock, trial
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'reality' }}
         run: bash tests/reselect-ci.sh
 
       - name: Home-network probe (Keenetic simulation with the router's sing-box)
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tests/probe-ci.sh
 
       - name: Non-default Reality and TrustTunnel ports survive a plain re-run
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'network' }}
         run: |
           set -euo pipefail
           sudo env NEEDRESTART_SUSPEND=1 VT_AUTO_REBOOT=0 REALITY_PORT=8444 TT_PORT="$VT_TEST_ALT_TT_PORT" NODE_BINARY="${NODE_BINARY:-}" PANEL_BINARY="${PANEL_BINARY:-}" bash ./veiltrium.sh > /tmp/p1.log 2>&1 || { tail -40 /tmp/p1.log; exit 1; }
@@ -740,13 +755,17 @@ jobs:
           sudo ss -Htlpn "sport = :$VT_TEST_REALITY_PORT" | grep '"xray"' >/dev/null
 
       - name: Added clients (real clients on every protocol, re-run, rollback, revoke)
+        if: ${{ matrix.suite == 'clients' || matrix.suite == 'integration' }}
         run: bash tests/clients-ci.sh
 
       - name: Web panel (loopback only, helper, login and CSRF rules, a client change, new password)
+        if: ${{ matrix.suite == 'clients' || matrix.suite == 'integration' }}
         run: bash tests/panel-ci.sh
 
       - name: Features of 2026-10-20 (traffic, limits, reset, standby, alerts, short command; export, uninstall and import last)
-        if: ${{ inputs.profile == 'full' }}
+        if: ${{ matrix.suite == 'clients' }}
+        env:
+          FEATURES_REINSTALL: '1'
         run: bash tests/features-ci.sh
 
       - name: Standby state and device bundles (integration)
@@ -764,6 +783,20 @@ jobs:
         run: |
           cmp /tmp/veiltrium-panel /usr/local/bin/veiltrium-panel
           cmp /tmp/veiltrium-node /usr/local/lib/veiltrium/veiltrium-node
+
+      - name: Verify services and cleanup after FULL
+        if: ${{ inputs.profile == 'full' }}
+        run: |
+          set -euo pipefail
+          for unit in nftables fail2ban hysteria-server xray trusttunnel veiltrium-awg veiltrium-panel veiltrium-helper.socket; do
+            systemctl is-active --quiet "$unit" || { echo "::error::$unit is not active"; exit 1; }
+          done
+          pending="$(sudo find /var/lib/veiltrium/txn -name pending -print -quit)"
+          test -z "$pending"
+          sudo bash ./veiltrium.sh --status --json - | jq -e '
+            .protection.firewall and .amneziawg.ready and .reality.port != null and .trusttunnel.port == 8443
+          ' >/dev/null
+          if [[ "$RELEASE_PANEL" == true ]]; then bash tests/release-panel-ci.sh; fi
 
       - name: Diagnostics
         if: always()
@@ -792,6 +825,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Emulate a fresh VPS
         run: bash tests/prepare-vps-ci.sh
